@@ -7,6 +7,21 @@ gateway snapshot/history shapes the Machines view already renders.
 """
 
 from __future__ import annotations
+from fleet_graph_data import build_fleet_graph
+
+# Fast shared cache + offline circuit breaker so all-nucs never blocks on offline/slow NUCs
+import threading as _threading
+import time as _time
+
+_FLEET_CACHE_LOCK = _threading.Lock()
+_FLEET_RAW_CACHE = {}       # (alias, path) -> (monotonic_ts, data)
+_FLEET_OFFLINE_UNTIL = {}   # alias -> monotonic_ts
+_FLEET_REFRESHING = set()   # (alias, path) currently refreshing in background
+_FLEET_FRESH_TTL = 5.0
+_FLEET_STALE_TTL = 180.0
+_FLEET_OFFLINE_BACKOFF = 30.0
+_FLEET_FAST_TIMEOUT = 2.5
+
 
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -147,24 +162,65 @@ class FleetReader:
     def close(self):
         pass
 
-    def _get(self, path):
+    def _get_direct(self, path, timeout=_FLEET_FAST_TIMEOUT):
         req = urllib.request.Request(self.url + path, headers={"Authorization": "Bearer " + self.token})
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
-            with opener.open(req, timeout=8) as resp:
-                raw = resp.read(_LIMIT + 1)
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404:
-                raise LookupError() from None
-            raise ValueError(f"Cannot read {self.label}: HTTP {exc.code}.") from None
-        except (urllib.error.URLError, OSError) as exc:
-            raise ValueError(f"Cannot reach {self.label} over Tailscale ({self.url}).") from exc
-        if len(raw) > _LIMIT:
-            raise ValueError(f"Response from {self.label} is too large.")
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+            with _FLEET_CACHE_LOCK:
+                _FLEET_OFFLINE_UNTIL[self.alias] = _time.monotonic() + _FLEET_OFFLINE_BACKOFF
+            raise ValueError(f"Cannot reach {self.label} over Tailscale ({self.url}).") from None
+        if not isinstance(data, dict):
+            raise ValueError(f"Invalid response from {self.label}.")
+        now_m = _time.monotonic()
+        with _FLEET_CACHE_LOCK:
+            _FLEET_OFFLINE_UNTIL.pop(self.alias, None)
+            _FLEET_RAW_CACHE[(self.alias, path)] = (now_m, data)
+        return data
+
+    def _bg_refresh(self, path):
+        key = (self.alias, path)
+        with _FLEET_CACHE_LOCK:
+            if key in _FLEET_REFRESHING:
+                return
+            _FLEET_REFRESHING.add(key)
+        def _run():
+            try:
+                self._get_direct(path, timeout=6.0)
+            except Exception:
+                pass
+            finally:
+                with _FLEET_CACHE_LOCK:
+                    _FLEET_REFRESHING.discard(key)
+        _threading.Thread(target=_run, daemon=True).start()
+
+    def _get(self, path):
+        # History/detail requests are always direct
+        if path.startswith("/v1/history"):
+            return self._get_direct(path, timeout=6.0)
+        now_m = _time.monotonic()
+        key = (self.alias, path)
+        with _FLEET_CACHE_LOCK:
+            cached = _FLEET_RAW_CACHE.get(key)
+            off_until = _FLEET_OFFLINE_UNTIL.get(self.alias, 0.0)
+        if cached:
+            age = now_m - cached[0]
+            if age <= _FLEET_FRESH_TTL:
+                return cached[1]
+            if age <= _FLEET_STALE_TTL:
+                # Return cached instantly and refresh in background!
+                if now_m >= off_until:
+                    self._bg_refresh(path)
+                return cached[1]
+        if now_m < off_until:
+            raise ValueError(f"Cannot reach {self.label} over Tailscale ({self.url}).")
         try:
-            return json.loads(raw)
+            return self._get_direct(path, timeout=_FLEET_FAST_TIMEOUT)
         except ValueError:
-            raise ValueError(f"Invalid response from {self.label}.") from None
+            # Kick off a longer background retry for busy NUCs (e.g. heavy SQLite load)
+            self._bg_refresh(path)
+            raise
 
     def _thread(self, key, title, preview, updated, channel, count=None, model=""):
         return {
@@ -267,6 +323,8 @@ class FleetReader:
         return {"revision": revision, "truncated": False, "issues": 0, "bots": [bot], "threads": threads[:1500]}
 
     def read(self, method, params):
+        if method == "gateway.fleet_graph":
+            return build_fleet_graph(lambda a: FleetReader(a), scope=self.alias, local_status_fn=_local_gateway_status)
         return project(method, self._read(method, params)) if method != "gateway.status" else self._read(method, params)
 
     def _read(self, method, params):
@@ -416,6 +474,8 @@ class CombinedFleetReader(FleetReader):
                 "bots": bots, "threads": threads}
 
     def read(self, method, params):
+        if method == "gateway.fleet_graph":
+            return build_fleet_graph(self._member, scope="all-nucs", local_status_fn=_local_gateway_status)
         if method == "gateway.snapshot":
             snap = self.snapshot()
             if params.get("revision") == snap["revision"]:
@@ -568,7 +628,7 @@ def _local_deepseek_estimates(home):
 
 
 def _local_usage_rows():
-    """Read this computer's local Fresh OMH 7.0.2 model usage (main home + profile homes)."""
+    """Read this computer's local OMH model usage (main home + profile homes)."""
     try:
         from gateway_profiles import _usage_rows
     except Exception:
@@ -661,3 +721,4 @@ def open_fleet(alias):
     if alias == COMBINED:
         return CombinedFleetReader()
     return FleetReader(alias)
+
