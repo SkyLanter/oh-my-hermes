@@ -206,3 +206,19 @@ body{background:transparent}
 .cardBody p{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 
 .sheet .choice small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+/* A long thread name must leave the conversation and reply field reachable
+   while the software keyboard compresses the visual viewport. */
+.header.chat .grow small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+@media (max-height: 510px) {
+  .header.chat .grow small {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
