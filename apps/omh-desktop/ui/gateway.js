@@ -12,6 +12,35 @@ let active = null
 export const gatewayOpen = () => !!active
 export const gatewayShortcut = name => active?.shortcut(name)
 
+// Morph in place: update text/attributes without unmounting unchanged nodes,
+// so refreshes never blank the panel or flash the background.
+function morphChildren(dst, src) {
+  const a = [...dst.childNodes], b = [...src.childNodes]
+  const n = Math.max(a.length, b.length)
+  for (let i = 0; i < n; i++) {
+    const x = a[i], y = b[i]
+    if (!y) { x.remove(); continue }
+    if (!x) { dst.appendChild(y.cloneNode(true)); continue }
+    if (x.nodeType !== y.nodeType || (x.nodeType === 1 && x.tagName !== y.tagName)) { x.replaceWith(y.cloneNode(true)); continue }
+    if (x.nodeType === 3 || x.nodeType === 8) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; continue }
+    if (x.nodeType !== 1) continue
+    for (const at of [...x.attributes]) if (!y.hasAttribute(at.name)) x.removeAttribute(at.name)
+    for (const at of [...y.attributes]) if (x.getAttribute(at.name) !== at.value) x.setAttribute(at.name, at.value)
+    if (x.tagName === "INPUT" || x.tagName === "SELECT") {
+      if (document.activeElement !== x && x.value !== y.value) x.value = y.value
+      if (x.tagName === "INPUT" && x.checked !== y.checked) x.checked = y.checked
+      continue
+    }
+    morphChildren(x, y)
+  }
+}
+function morph(node, markup) {
+  if (node.gatewayMarkup === markup) return
+  const tpl = document.createElement("template")
+  tpl.innerHTML = markup
+  morphChildren(node, tpl.content)
+  node.gatewayMarkup = markup
+}
 function replace(node, markup) {
   if (node.gatewayMarkup === markup) return
   const y = node.scrollTop
@@ -144,7 +173,11 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       return replace(panel, gatewayGraph(g))
     }
     if (g.tab === "usage") {
-      replace(panel, gatewayUsage(g))
+      if (!g.usage && panel.querySelector(".gwi") && panel.dataset.usageShown === "1") return
+      const markup = gatewayUsage(g)
+      if (panel.dataset.usageShown === "1" && panel.querySelector("section.gwi")) morph(panel, markup)
+      else { replace(panel, markup); panel.dataset.usageShown = g.usage ? "1" : "" }
+      if (g.usage) panel.dataset.usageShown = "1"
       filterModels()
       return
     }
