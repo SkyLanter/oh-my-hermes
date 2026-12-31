@@ -555,7 +555,7 @@ function liveIssues(){
    const it=items[i]
    if(it.kind==='assistant'&&/\b(fail|failed|paused|error|missing)\b/i.test(it.text||'')){
     const text=L.plain(it.text)
-    out.push({key:'fail|'+bot+'|'+it.id,kind:'Failure',color:'bad',from:L.name(bot.split('#')[0]),time:L.clock(it.ts),name:(()=>{const first=text.split(/(?<=[.!?])\s/)[0];return first.length>52?first.slice(0,52).replace(/\s+\S*$/,'')+'…':first})(),body:text.slice(0,220),action:'Open chat',act:'goto:'+(L.writable(bot.split('#')[0])?'chat/':'watch/')+bot.split('#')[0]+'/main'})
+    out.push({key:'fail|'+bot+'|'+it.id,kind:'Failure',color:'bad',from:L.name(bot.split('#')[0]),time:L.clock(it.ts),name:(()=>{const first=text.split(/(?<=[.!?])\s/)[0];return first.length>52?first.slice(0,52).replace(/\s+\S*$/,'')+'…':first})(),body:text,action:'Open chat',act:'goto:'+(L.writable(bot.split('#')[0])?'chat/':'watch/')+bot.split('#')[0]+'/main'})
     break
    }
   }
