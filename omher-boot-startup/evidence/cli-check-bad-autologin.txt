@@ -1,0 +1,2 @@
+{"plan":"fixtures/bad_autologin.json","pass":false,"findings":[{"code":"AUTO-01","detail":"auto_login_enabled=true (must be false)"},{"code":"AUTO-02","detail":"auto_admin_logon=1 (must be 0)"},{"code":"AUTO-03","detail":"default_password_present=true (must be false)"}]}
+exit=1

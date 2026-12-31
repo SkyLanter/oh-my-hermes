@@ -1,0 +1,2 @@
+{"plan":"fixtures/valid_plan.json","pass":true,"findings":[]}
+exit=0

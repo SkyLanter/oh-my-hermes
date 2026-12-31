@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+<RegistrationInfo>
+<Description>omher-boot-startup: authenticated private omher boot task for plan OMH-OmherBoot</Description>
+</RegistrationInfo>
+<Triggers>
+<BootTrigger>
+<Enabled>true</Enabled>
+<Delay>PT30S</Delay>
+</BootTrigger>
+</Triggers>
+<Principals>
+<Principal id="Author">
+<UserId>NUC1\skyla</UserId>
+<LogonType>S4U</LogonType>
+<RunLevel>LeastPrivilege</RunLevel>
+</Principal>
+</Principals>
+<Settings>
+<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+<AllowHardTerminate>true</AllowHardTerminate>
+<StartWhenAvailable>false</StartWhenAvailable>
+<RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+<IdleSettings>
+<StopOnIdleEnd>true</StopOnIdleEnd>
+<RestartOnIdle>false</RestartOnIdle>
+</IdleSettings>
+<AllowStartOnDemand>true</AllowStartOnDemand>
+<Enabled>true</Enabled>
+<Hidden>false</Hidden>
+<RunOnlyIfIdle>false</RunOnlyIfIdle>
+<DisallowStartOnRemoteAppSession>false</DisallowStartOnRemoteAppSession>
+<UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>
+<WakeToRun>false</WakeToRun>
+<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+<Priority>7</Priority>
+<RestartOnFailure>
+<Interval>PT1M</Interval>
+<Count>3</Count>
+</RestartOnFailure>
+</Settings>
+<Actions Context="Author">
+<Exec>
+<Command>C:\omher\omher-boot-startup.exe</Command>
+<Arguments>launch --plan &quot;C:\ProgramData\omher\boot-plan.json&quot;</Arguments>
+<WorkingDirectory>C:\omher</WorkingDirectory>
+</Exec>
+</Actions>
+</Task>
