@@ -10,3 +10,5 @@ try {
 }
 
 try { if (localStorage.getItem("omh.disableNebulaBg") === "1") document.documentElement.classList.add("omh-no-nebula") } catch {}
+
+try { if (localStorage.getItem("omh.disableRoseTide") === "1") document.documentElement.classList.add("omh-no-rose-tide") } catch {}
