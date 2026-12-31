@@ -79,7 +79,7 @@ function render(){
   }
  }
  navigation()
- if(sheet&&!hold)showSheet()
+ if(sheet&&(!hold||sheet==='threads'))showSheet()
  document.title=(base==='chat'||base==='watch'?L.name(id):base==='profile'?'Profile':tabs.find(t=>t[0]===base)?.[2]||'Chats')+' · omher'
 }
 function navigation(){
@@ -202,13 +202,13 @@ const chatThread=()=>thread==='main'?null:thread
 const chatKeyOf=()=>thread==='main'?id:L.threadKey(id,thread)
 const threadList=()=>{
  const rows=L.store.getState().threads[id]||[]
- const main={id:'main',name:'Main chat',preview:L.plain(lastOf(id)||''),time:''}
+ const main={id:'main',name:'Main chat',preview:L.plain(lastOf(id)||'').slice(0,90),time:''}
  const listed=[main,...rows.map(r=>({id:r.thread,name:r.title||'Thread',preview:L.plain(r.preview||''),time:L.clock(r.last||r.started_at),running:r.running}))]
  if(rows.length)return listed
  const feed=L.fleet().feed
  const nuc=feed&&feed.machines.find(m=>m.id==='nuc1')
  const sessions=(nuc&&nuc.sessions||[]).filter(s=>s.source==='local'&&s.title).sort((a,b)=>(b.updated||0)-(a.updated||0)).slice(0,12)
- return listed.concat(sessions.map(s=>({id:'sess:'+s.id,name:s.title,preview:L.plain(s.preview||''),time:L.clock(s.updated),session:true})))
+ return listed.concat(sessions.map(s=>({id:'sess:'+s.id,name:s.title,preview:L.plain(s.preview||'').slice(0,90),time:L.clock(s.updated),session:true})))
 }
 function lastOf(bot){
  const c=L.chatOf(bot);const items=c?.items||[]
