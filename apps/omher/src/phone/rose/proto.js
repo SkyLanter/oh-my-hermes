@@ -60,9 +60,9 @@ function render(){
  path=target||'home';sheet=new URLSearchParams(args).get('sheet')||''
  parts=path.split('/');base=parts[0];id=parts[1]||'h';thread=parts[2]||'main'
  if(!['home','fleet','watch','chat','needs','settings','profile'].includes(base)){go('home',true);return}
- if(['watch','chat'].includes(base)&&!L.known(id)){go('home',true);return}
+ if(['watch','chat'].includes(base)&&L.store.getState().botsRead&&!L.known(id)){go('home',true);return}
  if(base==='watch'&&L.writable(id)){go('chat/'+id+'/'+thread,true);return}
- if(base==='chat'&&!L.writable(id)){go('watch/'+id,true);return}
+ if(base==='chat'&&L.store.getState().botsRead&&!L.writable(id)){go('watch/'+id,true);return}
  if(parts.length>4||parts[3]&&!/^[a-zA-Z0-9_.-]+$/.test(parts[3])||!/^[a-zA-Z0-9_.:-]+$/.test(thread)){go('home',true);return}
  chatKey=id+'/'+thread
  if(prior!==path){if($('.scroll'))scrolls[prior]=$('.scroll').scrollTop;if(playing){speechSynthesis.cancel();playing=false}file=null}
@@ -144,9 +144,9 @@ function homeList(){
  if(head&&homeFilter!=='Reviewers'&&!(homeFilter==='Offline'&&botOnline(head))&&!(homeFilter==='Working'&&!botOnline(head))){
   const text=lastText(head)
   if(matches(head.display_name+' '+text)){
-   const bold=text.split(/(?<=\.)\s/)[0]
+   const bold=text.split(/(?<=[.!?])\s/)[0].slice(0,90)
    const rest=text.slice(bold.length).trim()
-   h+=btn('goto:chat/'+head.name+'/main','<div class="row">'+avatarFor(head.name,botOnline(head))+'<div class="grow"><strong>'+E(head.display_name)+'</strong><div class="smallBadge rose">'+ic('pin')+'Pinned · '+E(machineLabel(head))+'</div></div><time>'+E(lastTime(head))+'</time></div>'+(text?'<p><b>'+E(bold)+'</b> '+E(rest)+'</p>':'<p class="muted">No messages yet.</p>'),'featured')
+   h+=btn('goto:chat/'+head.name+'/main','<div class="row">'+avatarFor(head.name,botOnline(head))+'<div class="grow"><strong>'+E(head.display_name)+'</strong><div class="smallBadge rose">'+ic('pin')+'Pinned · '+E(machineLabel(head))+'</div></div><time>'+E(lastTime(head))+'</time></div>'+(text?'<p class="clamp">'+(bold?'<b>'+E(bold)+'</b> ':'')+E(rest.slice(0,220))+'</p>':'<p class="muted">No messages yet.</p>'),'featured')
   }
  }
  const dot=all.find(b=>L.kindOf(b.name)==='dot')
