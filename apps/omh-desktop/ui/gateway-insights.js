@@ -329,7 +329,7 @@ export function gatewayUsage(g) {
     `<div class="gwi-summary"><div class="gwi-stats">
       ${summary.map(([label, value, glyph]) => `<div><small>${icon(glyph)}${label}</small><b>${value}</b></div>`).join("")}</div>
       <small>Costs cover known amounts only. Estimates can overlap recorded costs.</small><br><small>Estimated cost by provider: ${providerCostNote}. ${rateNote}</small></div>
-    <div class="gwi-usage-tools">${providerToggle}</div>
+    ${providerTotalsHtml(rows)}<div class="gwi-usage-tools">${providerToggle}</div>
     <label class="gw-model-search">${icon("search")}<input id="gw-model-find" data-gw="find-model" type="search" aria-label="Find model or provider" placeholder="${hideNames ? "Find model" : "Find model or provider"}" autocomplete="off"></label>
     <div class="gwi-list"><div class="gwi-row"><span>${hideNames ? "Model" : "Model &amp; provider"} (${number(models.length)})</span>
       <span>Calls</span><span>Input</span><span>Output</span></div>

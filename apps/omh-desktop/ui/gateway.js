@@ -1,7 +1,7 @@
 import { esc } from "./art.js"
 import { rememberCopiedId } from "./serviceLinks.js"
 import { restartBlock } from "./updates.js"
-import { gatewayGraph, gatewayUsage, providerNamesHidden, setProviderNamesHidden } from "./gateway-insights.js"
+import { gatewayGraph, gatewayUsage, providerNamesHidden, setProviderNamesHidden, setTokensPanelMode } from "./gateway-insights.js"
 import { isFleetGraphScope, mountFleetGraph, unmountFleetGraph } from "./fleet-graph-astra.js"
 import { machineButton, machineDialog, savedMachines, saveMachines, validMachine } from "./gateway-machines.js"
 import { restartTarget, restartReview, restartReason, restartAndVerify } from "./gateway-restart.js"
@@ -41,6 +41,7 @@ function morph(node, markup) {
   morphChildren(node, tpl.content)
   node.gatewayMarkup = markup
 }
+
 function replace(node, markup) {
   if (node.gatewayMarkup === markup) return
   const y = node.scrollTop
@@ -173,6 +174,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       return replace(panel, gatewayGraph(g))
     }
     if (g.tab === "usage") {
+      // Keep the last usage on screen until new data arrives; update in place.
       if (!g.usage && panel.querySelector(".gwi") && panel.dataset.usageShown === "1") return
       const markup = gatewayUsage(g)
       if (panel.dataset.usageShown === "1" && panel.querySelector("section.gwi")) morph(panel, markup)
@@ -512,6 +514,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
   }
   root.onchange = e => {
     const key = e.target.dataset.gw
+    if (key === "usageRange") { try { localStorage.setItem("omh.usageRange", e.target.value) } catch {} ; return draw() }
     if (!["platform", "profile", "scope"].includes(key)) return
     g[key] = e.target.value
     g.model = g.cluster = ""
@@ -549,6 +552,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       case "routes": g.scope = key; g.cluster = ""; return switchTab("graph")
       case "usage": g.scope = key; g.model = g.modelQuery = ""; return switchTab("usage")
       case "providerNames": setProviderNamesHidden(!providerNamesHidden()); return draw()
+      case "tokensPanel": setTokensPanelMode(key); return draw()
       case "model": case "cluster": g[gw] = g[gw] === key ? "" : key; return draw()
       case "filter":
         g.platform = key
