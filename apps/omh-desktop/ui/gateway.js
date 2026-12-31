@@ -1,7 +1,7 @@
 import { esc } from "./art.js"
 import { rememberCopiedId } from "./serviceLinks.js"
 import { restartBlock } from "./updates.js"
-import { gatewayGraph, gatewayUsage } from "./gateway-insights.js"
+import { gatewayGraph, gatewayUsage, providerNamesHidden, setProviderNamesHidden } from "./gateway-insights.js"
 import { isFleetGraphScope, mountFleetGraph, unmountFleetGraph } from "./fleet-graph-astra.js"
 import { machineButton, machineDialog, savedMachines, saveMachines, validMachine } from "./gateway-machines.js"
 import { restartTarget, restartReview, restartReason, restartAndVerify } from "./gateway-restart.js"
@@ -548,6 +548,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       }
       case "routes": g.scope = key; g.cluster = ""; return switchTab("graph")
       case "usage": g.scope = key; g.model = g.modelQuery = ""; return switchTab("usage")
+      case "providerNames": setProviderNamesHidden(!providerNamesHidden()); return draw()
       case "model": case "cluster": g[gw] = g[gw] === key ? "" : key; return draw()
       case "filter":
         g.platform = key
