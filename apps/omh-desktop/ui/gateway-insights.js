@@ -146,14 +146,148 @@ function breakdown(rows, sum) {
       <span>${number(row.input)}</span><span>${number(row.output)}</span>${icon("right")}</button>`).join("")}</div>`
 }
 
+// Provider names toggle (Usage tab). Saved in localStorage; default shows names.
+export function providerNamesHidden() {
+  try { return localStorage.getItem("omh.hideProviderNames") === "1" } catch { return false }
+}
+export function setProviderNamesHidden(hidden) {
+  try { localStorage.setItem("omh.hideProviderNames", hidden ? "1" : "0") } catch {}
+}
+const PROVIDER_ALIASES = new Map([["custom:openkodo", 0], ["openkodo", 0], ["custom:routerplus", 1], ["routerplus", 1]])
+function providerKey(row) {
+  const provider = String(row.provider || "").toLowerCase()
+  const host = String(row.baseHost || row.billingBaseUrl || "").toLowerCase()
+  if (provider.includes("vercel") || host.includes("vercel")) return "Vercel"
+  if (provider.includes("openkodo") || host.includes("openkodo")) return "OpenKodo"
+  if (provider.includes("routerplus") || host.includes("routerplus")) return "RouterPlus"
+  return row.provider || "Unknown provider"
+}
+function usageRange() {
+  try { return localStorage.getItem("omh.usageRange") || "all" } catch { return "all" }
+}
+export function tokensPanelMode() {
+  try {
+    const v = localStorage.getItem("omh.usageTokensPanel")
+    return (v === "compact" || v === "closed") ? v : "full"
+  } catch { return "full" }
+}
+export function setTokensPanelMode(mode) {
+  const v = (mode === "compact" || mode === "closed") ? mode : "full"
+  try { localStorage.setItem("omh.usageTokensPanel", v) } catch {}
+}
+function inUsageRange(row, range) {
+  if (!range || range === "all") return true
+  const last = Number(row.last || row.first || 0)
+  if (!last) return true
+  const now = Date.now() / 1000
+  const day = 86400
+  if (range === "today") {
+    const start = new Date()
+    start.setHours(0, 0, 0, 0)
+    return last >= start.getTime() / 1000
+  }
+  if (range === "7d") return last >= now - 7 * day
+  if (range === "30d") return last >= now - 30 * day
+  return true
+}
+function providerTotalsHtml(rows) {
+  const hide = providerNamesHidden()
+  const mode = tokensPanelMode()
+  const groups = new Map()
+  for (const row of rows) {
+    const key = providerKey(row)
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(row)
+  }
+  if (!groups.has("Vercel")) groups.set("Vercel", [])
+  const order = ["OpenKodo", "RouterPlus", "Vercel"]
+  const keys = [...groups.keys()].sort((a, b) => {
+    const ia = order.indexOf(a), ib = order.indexOf(b)
+    if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib)
+    return a.localeCompare(b)
+  })
+  const alias = new Map()
+  const label = key => {
+    if (!hide) return key
+    if (!alias.has(key)) alias.set(key, alias.size)
+    return "Provider " + String.fromCharCode(65 + (alias.get(key) % 26))
+  }
+  const sumOf = list => {
+    const sum = totals(list)
+    const input = sum.input || 0
+    const cache = sum.cacheRead || 0
+    const output = sum.output || 0
+    const total = input + cache + output
+    const cost = Number.isFinite(sum.estimated) ? cash(sum.estimated) : (Number.isFinite(sum.actual) ? cash(sum.actual) : "—")
+    return { calls: sum.calls || 0, input, cache, output, total, cost }
+  }
+  const grandSum = sumOf(rows)
+  const range = usageRange()
+  const opts = [["all","All time"],["today","Today"],["7d","Last 7 days"],["30d","Last 30 days"]].map(([v,t]) => `<option value="${v}" ${range===v?"selected":""}>${t}</option>`).join("")
+  const modeBtns = `<span class="gwi-tmodes" role="group" aria-label="Tokens panel size">
+    <button type="button" data-gw="tokensPanel" data-key="full" aria-pressed="${mode==="full"}">Full</button>
+    <button type="button" data-gw="tokensPanel" data-key="compact" aria-pressed="${mode==="compact"}">Compact</button>
+    <button type="button" data-gw="tokensPanel" data-key="closed" aria-pressed="${mode==="closed"}">Close</button>
+  </span>`
+
+  if (mode === "closed") {
+    return `<div class="gwi-providers is-closed">
+      <div class="gwi-providers-head gwi-head-click" data-gw="tokensPanel" data-key="full" role="button" tabindex="0" title="Click to expand Tokens by provider">
+        <b>Tokens by provider <small class="gwi-closed-hint">(closed · click to open)</small></b>
+        <span class="gwi-head-right">${modeBtns}</span>
+      </div>
+    </div>`
+  }
+
+  if (mode === "compact") {
+    const chips = keys.map(k => {
+      const m = sumOf(groups.get(k))
+      return `<span class="gwi-pchip"><b>${esc(label(k))}</b> ${number(m.total)} tok · ${m.cost}</span>`
+    }).join("")
+    return `<div class="gwi-providers is-compact">
+      <div class="gwi-providers-head">
+        <b>Tokens by provider</b>
+        <span class="gwi-head-right"><label>Date range <select data-gw="usageRange" aria-label="Usage date range">${opts}</select></label>${modeBtns}</span>
+      </div>
+      <div class="gwi-compact-bar">
+        <span class="gwi-pchip gwi-pchip-grand"><b>Total</b> ${number(grandSum.total)} tok · ${number(grandSum.calls)} calls · ${grandSum.cost}</span>
+        ${chips}
+      </div>
+    </div>`
+  }
+
+  const line = (name, m, cls) => `<div class="gwi-prow ${cls || ""}"><span title="${esc(name)}">${esc(name)}</span><span>${number(m.calls)}</span><span>${number(m.input)}</span><span>${number(m.cache)}</span><span>${number(m.output)}</span><span>${number(m.total)}</span><span>${m.cost}</span></div>`
+  const body = keys.map(k => line(label(k), sumOf(groups.get(k)))).join("")
+  const grand = line("Grand total", grandSum, "gwi-grand")
+  return `<div class="gwi-providers is-full">
+    <div class="gwi-providers-head">
+      <b>Tokens by provider</b>
+      <span class="gwi-head-right"><label>Date range <select data-gw="usageRange" aria-label="Usage date range">${opts}</select></label>${modeBtns}</span>
+    </div>
+    <div class="gwi-prow gwi-phead"><span>Provider</span><span>Calls</span><span>Input (uncached)</span><span>Cache-hit input</span><span>Output</span><span>Total tokens</span><span>Cost</span></div>
+    ${body}${grand}
+  </div>`
+}
+function providerLabel(provider) {
+  const raw = provider || "Unknown provider"
+  if (!providerNamesHidden()) return raw
+  const k = String(raw).toLowerCase()
+  if (!PROVIDER_ALIASES.has(k)) PROVIDER_ALIASES.set(k, PROVIDER_ALIASES.size)
+  return "Provider " + String.fromCharCode(65 + (PROVIDER_ALIASES.get(k) % 26))
+}
+function providerCostLabel(i) {
+  if (!providerNamesHidden()) return ["OpenKodo", "RouterPlus", "Other"][i]
+  return "Provider " + String.fromCharCode(65 + i)
+}
+
 function usageRow({ key, rows, sum }, peak, expanded, label) {
   const { model, provider } = rows[0]
   const input = peak ? 100 * sum.input / peak : 0
   const output = peak ? 100 * sum.output / peak : 0
   return `<div class="gwi-model">
     <button class="gwi-row" data-gw="model" data-key="${esc(key)}" aria-expanded="${expanded}">
-      <span class="gwi-name" title="${esc(model)}">${mark(model, provider)}<span><b class="clip">${esc(label || "Unknown model")}</b>
-        <small class="clip">${esc(provider || "Unknown provider")} · ${count(rows.length, "bot")}</small></span></span>
+      <span class="gwi-name" title="${esc(model)}">${mark(model, providerNamesHidden() ? "" : provider)}<span><b class="clip">${esc(label || "Unknown model")}</b>
+        <small class="clip">${esc(providerLabel(provider))} · ${count(rows.length, "bot")}</small></span></span>
       <span>${number(sum.calls)}</span><span>${number(sum.input)}</span><span>${number(sum.output)}</span>${icon("down")}
       <span class="gwi-bar" aria-hidden="true"><i style="width:${input}%"></i><i style="width:${output}%"></i></span>
     </button>${expanded ? breakdown(rows, sum) : ""}</div>`
@@ -162,7 +296,8 @@ function usageRow({ key, rows, sum }, peak, expanded, label) {
 export function gatewayUsage(g) {
   const title = heading(g, "Model usage", "All time · Machine history, including background calls")
   if (!g.usage) return `<section class="gwi">${title}<p class="row dim" role="status">${spin} Reading usage…</p></section>`
-  const rows = g.usage.rows.filter(row => !g.scope || row.profile === g.scope)
+  const range = usageRange()
+  const rows = g.usage.rows.filter(row => (!g.scope || row.profile === g.scope) && inUsageRange(row, range))
   const groups = new Map()
   for (const row of rows) {
     const key = JSON.stringify([row.provider, row.model])
@@ -180,7 +315,10 @@ export function gatewayUsage(g) {
   for (const row of rows) {
     if (Number.isFinite(row.estimated)) providerCosts[row.provider === "custom:openkodo" ? 0 : row.provider === "custom:routerplus" ? 1 : 2] += row.estimated
   }
-  const providerCostNote = providerCosts.map((v, i) => ["OpenKodo", "RouterPlus", "Other"][i] + " $" + v.toFixed(v > 0 && v < 0.01 ? 4 : 2)).join(" · ")
+  const providerCostNote = providerCosts.map((v, i) => providerCostLabel(i) + " $" + v.toFixed(v > 0 && v < 0.01 ? 4 : 2)).join(" · ")
+  const hideNames = providerNamesHidden()
+  const providerToggle = `<button type="button" class="gwi-provider-toggle" data-gw="providerNames" aria-pressed="${hideNames}" title="${hideNames ? "Show provider names" : "Hide provider names"}">${hideNames ? "Provider names: hidden" : "Provider names: shown"}</button>`
+  const rateNote = hideNames ? "One provider is counted at 2× at all times; other providers: DeepSeek peak or off-peak rates by time." : "RouterPlus: 2× at all times; other providers: DeepSeek peak or off-peak rates by time."
   const sum = totals(rows)
   const summary = [
     ["Calls", number(sum.calls), "usage"], ["Input tokens", number(sum.input), "arrow"], ["Output tokens", number(sum.output), "arrow"],
@@ -190,9 +328,10 @@ export function gatewayUsage(g) {
   return `<section class="gwi">${title}${warning}${!models.length ? '<p class="dim">No model usage recorded.</p>' :
     `<div class="gwi-summary"><div class="gwi-stats">
       ${summary.map(([label, value, glyph]) => `<div><small>${icon(glyph)}${label}</small><b>${value}</b></div>`).join("")}</div>
-      <small>Costs cover known amounts only. Estimates can overlap recorded costs.</small><br><small>Estimated cost by provider: ${providerCostNote}. RouterPlus: 2× at all times; other providers: DeepSeek peak or off-peak rates by time.</small></div>
-    <label class="gw-model-search">${icon("search")}<input id="gw-model-find" data-gw="find-model" type="search" aria-label="Find model or provider" placeholder="Find model or provider" autocomplete="off"></label>
-    <div class="gwi-list"><div class="gwi-row"><span>Model &amp; provider (${number(models.length)})</span>
+      <small>Costs cover known amounts only. Estimates can overlap recorded costs.</small><br><small>Estimated cost by provider: ${providerCostNote}. ${rateNote}</small></div>
+    <div class="gwi-usage-tools">${providerToggle}</div>
+    <label class="gw-model-search">${icon("search")}<input id="gw-model-find" data-gw="find-model" type="search" aria-label="Find model or provider" placeholder="${hideNames ? "Find model" : "Find model or provider"}" autocomplete="off"></label>
+    <div class="gwi-list"><div class="gwi-row"><span>${hideNames ? "Model" : "Model &amp; provider"} (${number(models.length)})</span>
       <span>Calls</span><span>Input</span><span>Output</span></div>
       ${models.map((m, i) => usageRow(m, peak, g.model === m.key, labels[i])).join("")}<p class="gwi-none" hidden>No matching models.</p></div>`}</section>`
 }
