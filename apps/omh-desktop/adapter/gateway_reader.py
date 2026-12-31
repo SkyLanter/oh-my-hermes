@@ -12,6 +12,7 @@ READ_FIELDS = {
     "gateway.history": ("id", "before"),
     "gateway.document": ("profile", "name"),
     "gateway.usage": (),
+    "gateway.fleet_graph": (),
 }
 
 
@@ -29,3 +30,4 @@ def serve():
             # Tracebacks, file paths and provider errors stay on the host.
             reply = {"error": True}
         print(json.dumps(reply, separators=(",", ":"), allow_nan=False), flush=True)
+

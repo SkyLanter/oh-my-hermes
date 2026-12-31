@@ -2,6 +2,7 @@ import { esc } from "./art.js"
 import { rememberCopiedId } from "./serviceLinks.js"
 import { restartBlock } from "./updates.js"
 import { gatewayGraph, gatewayUsage } from "./gateway-insights.js"
+import { isFleetGraphScope, mountFleetGraph, unmountFleetGraph } from "./fleet-graph-astra.js"
 import { machineButton, machineDialog, savedMachines, saveMachines, validMachine } from "./gateway-machines.js"
 import { restartTarget, restartReview, restartReason, restartAndVerify } from "./gateway-restart.js"
 import { tabs, gatewayFrame, columns, filters, matching, rail, threadHeader, transcript, botHeader,
@@ -52,7 +53,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
   const read = (method, params = {}) => rpc(method, g.alias ? {...params, machine} : params)
   let timer, fetching = false, again = false, failures = 0, detailId = 0, viewKey = "", detailKey = ""
   let lastList = 0
-  let manual = false, usageAt = 0, documentAt = 0, historyAt = 0, issue = "", note = "", review, pending = false
+  let manual = false, usageAt = 0, fleetGraphAt = 0, documentAt = 0, historyAt = 0, issue = "", note = "", review, pending = false
   active = {shortcut}
   document.body.append(root)
   root.showModal()
@@ -82,6 +83,8 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     window.removeEventListener("focus", wake)
     window.removeEventListener("blur", pause)
     root.remove()
+    unmountFleetGraph()
+    panel.classList?.remove("gw-panel-astra")
     if (!g.busy) void rpc("gateway.close").catch(() => {})
     done()
     if (prev?.isConnected) prev.focus({preventScroll:true})
@@ -129,7 +132,17 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       g.raw = false
       pending = false
     }
-    if (g.tab === "graph") return replace(panel, gatewayGraph(g))
+    if (g.tab !== "graph") { unmountFleetGraph(); panel.classList?.remove("gw-panel-astra") }
+    if (g.tab === "graph") {
+      if (isFleetGraphScope(g)) {
+        panel.classList?.add("gw-panel-astra")
+        mountFleetGraph(panel, g.fleetGraph, { alias: g.alias, onRefresh: () => poll(true) })
+        return
+      }
+      unmountFleetGraph()
+      panel.classList?.remove("gw-panel-astra")
+      return replace(panel, gatewayGraph(g))
+    }
     if (g.tab === "usage") {
       replace(panel, gatewayUsage(g))
       filterModels()
@@ -278,6 +291,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     fetching = pending = again = manual = disconnected = false
     failures = usageAt = historyAt = documentAt = 0
     machine = issue = note = viewKey = detailKey = ""
+    g.fleetGraph = null; fleetGraphAt = 0; unmountFleetGraph()
     panel.scrollTop = 0
     connecting = !!alias
     Object.assign(g, initial(), {alias})
@@ -294,7 +308,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       connecting = false
       if (!g.machines.includes(alias)) remember([...g.machines, alias])
       accept(result.snapshot)
-      if (g.tab === "usage") return poll(true)
+      if (g.tab === "usage" || (g.tab === "graph" && isFleetGraphScope(g))) return poll(true)
       timer = setTimeout(wake, 2500)
     } catch (error) {
       if (version === generation && root.open) remoteFailure(error.message)
@@ -321,6 +335,13 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
         if (version === generation && root.open && g.tab === "usage") {
           g.usage = result
           usageAt = Date.now()
+          draw()
+        }
+      } else if (g.tab === "graph" && isFleetGraphScope(g) && (update || !g.fleetGraph || Date.now() - fleetGraphAt > 4500)) {
+        const result = await read("gateway.fleet_graph")
+        if (version === generation && root.open && g.tab === "graph") {
+          g.fleetGraph = result
+          fleetGraphAt = Date.now()
           draw()
         }
       } else if (g.tab === "bots" && g.file && (force || Date.now() - documentAt > 10000)) {
@@ -365,7 +386,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       g.tab = tab
     }
     draw()
-    if (tab === "usage") wake()
+    if (tab === "usage" || (tab === "graph" && isFleetGraphScope(g))) wake()
   }
   function clearSearch() {
     g.query = g.botState = g.profile = g.platform = ""
@@ -549,5 +570,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     }
   }
   draw()
-  void poll(true)
+  const autoAllNucs = g.machines.includes("all-nucs") && (() => { try { return localStorage.getItem("omh.disableDefaultAllNucs") !== "1" } catch { return true } })()
+  if (autoAllNucs) void switchMachine("all-nucs")
+  else void poll(true)
 }

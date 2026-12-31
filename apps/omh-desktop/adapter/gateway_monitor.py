@@ -11,7 +11,7 @@ from gateway_profiles import GatewayProfiles
 
 
 MONITOR_READS = frozenset({
-    "gateway.snapshot", "gateway.status", "gateway.history", "gateway.document", "gateway.usage", "gateway.close",
+    "gateway.snapshot", "gateway.status", "gateway.history", "gateway.document", "gateway.usage", "gateway.fleet_graph", "gateway.close",
 })
 
 
@@ -68,3 +68,4 @@ class GatewayMonitor:
         if not isinstance(key, str) or (before is not None and not isinstance(before, str)):
             raise ValueError("Choose a conversation in the local archive.")
         return self._archive.history(key, before)
+
