@@ -203,7 +203,12 @@ const chatKeyOf=()=>thread==='main'?id:L.threadKey(id,thread)
 const threadList=()=>{
  const rows=L.store.getState().threads[id]||[]
  const main={id:'main',name:'Main chat',preview:L.plain(lastOf(id)||''),time:''}
- return [main,...rows.map(r=>({id:r.thread,name:r.title||'Thread',preview:L.plain(r.preview||''),time:L.clock(r.last||r.started_at),running:r.running}))]
+ const listed=[main,...rows.map(r=>({id:r.thread,name:r.title||'Thread',preview:L.plain(r.preview||''),time:L.clock(r.last||r.started_at),running:r.running}))]
+ if(rows.length)return listed
+ const feed=L.fleet().feed
+ const nuc=feed&&feed.machines.find(m=>m.id==='nuc1')
+ const sessions=(nuc&&nuc.sessions||[]).filter(s=>s.source==='local'&&s.title).sort((a,b)=>(b.updated||0)-(a.updated||0)).slice(0,12)
+ return listed.concat(sessions.map(s=>({id:'sess:'+s.id,name:s.title,preview:L.plain(s.preview||''),time:L.clock(s.updated),session:true})))
 }
 function lastOf(bot){
  const c=L.chatOf(bot);const items=c?.items||[]
@@ -701,7 +706,7 @@ function act(action,el){
   case 'model':state.models[chatKey]=+v;save();dismiss();break
   case 'resetModel':delete state.models[chatKey];delete state.efforts[chatKey];save();provider='All';modelQ='';showSheet();break
   case 'resetSearch':provider='All';modelQ='';showSheet();break
-  case 'thread':go('chat/'+id+'/'+v,true);break
+  case 'thread':if(String(v).startsWith('sess:'))go('watch/fleet:nuc1:'+String(v).slice(5),true);else go('chat/'+id+'/'+v,true);break
   case 'create':{
    void L.store.actions.newThread(id).then(k=>{if(k)go('chat/'+id+'/'+k,true)}).catch(e=>toast(String(e)))
    break
