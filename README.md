@@ -454,3 +454,30 @@ Help keep oh-my-hermes reliable. Sponsorship helps fund release testing, bug fix
 
 MIT, see [LICENSE](LICENSE). The Kami mascot and the oh-my-hermes and omher logos are brand assets of the project and are not covered by the MIT licence; see [Trademarks](apps/omher/THIRD_PARTY_NOTICES.md#trademarks).<br>
 Built in the open with [our contributors](https://github.com/rlaope/oh-my-hermes/graphs/contributors) as part of [Team Art & Engineering](https://rlaope.github.io/artengine-lab/).
+
+## SCAR patches (SkyLanter fork)
+
+This private copy of rlaope/oh-my-hermes keeps Boss's SCAR OMH Desktop patches. The default branch `scar-0.1.25` is pinned to upstream commit `7d01f0544` (omh-desktop 0.1.25, Tauri v2), the newest upstream commit whose `src/tui/bot_board.py` still matches the original file recorded from SCAR. It also holds the SCAR baseline files that upstream does not have: `fleet-reader/` (the Rust fleet reader) and `apps/omh-desktop/adapter/fleet_machines.py`.
+
+Ported so far, each as its own PR, merged under Boss's one-off permission of Dec 31, 2026 12:34 AM PT:
+
+| Fork PR | Source (SkyLanter/omh-scar-patches) |
+| --- | --- |
+| #1 | PR #1 fleet reader cli sessions |
+| #2 | PR #2 SCAR gateway status |
+| #3 | PR #3 Usage fix (through 0bfe0be) |
+| #4 | PR #4 Astra graph (branch astra-graph-and-nebula-bg) |
+
+### How future omh-scar-patches PRs get ported
+
+1. Make one fork PR per feature, titled `#<n> <quick title>: <1-line details>`, where `<n>` is the fork PR number. Never bundle features.
+2. In omh-scar-patches each PR stores whole files. Diff the file against its parent there (or against the upstream file when the patches repo has no original), then apply only that diff to the matching path here:
+   - `omh-desktop-scar/Oh-My-Hermes/adapter/*` -> `apps/omh-desktop/adapter/*`
+   - `omh-desktop-scar/Oh-My-Hermes/ui/*` -> `apps/omh-desktop/ui/*`
+   - `omh-desktop-scar/ui/*` -> `apps/omh-desktop/ui/*`
+   - `omh-desktop-scar/omh/tui/*` -> `src/tui/*`
+   - `fleet-reader/*` -> `fleet-reader/*`
+   SCAR copies may use CRLF line endings; this repo uses LF.
+3. Branch from the current `scar-0.1.25`. If a source file also carries changes from another patch, keep only the new feature's changes so earlier PRs are not undone.
+4. Check before merge: `cd apps/omh-desktop && node --test tests/*.test.js`, `python3 -m py_compile` on changed Python files, and `cd fleet-reader && cargo build --release --locked --target x86_64-pc-windows-gnu`.
+5. Merging waits for Boss's approval. Pushing to a PR branch is fine.
