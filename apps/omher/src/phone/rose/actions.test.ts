@@ -41,3 +41,13 @@ it("expands the selected lead only and collapses it without losing its row", () 
   expect(find).toHaveBeenCalledWith('[data-kids="order-7-nuc3"]');
   expect(scrollIntoView).toHaveBeenCalledOnce();
 });
+
+it("jumps to the first actual failed step in the open log and tolerates a closed log", () => {
+  const step = { open: false, scrollIntoView: vi.fn() };
+  const dlg = { querySelector: vi.fn().mockReturnValueOnce(step).mockReturnValueOnce(null) };
+  tap("failure", { dlg });
+  expect(dlg.querySelector).toHaveBeenCalledWith('details[data-fail="true"]');
+  expect(step.open).toBe(true);
+  expect(step.scrollIntoView).toHaveBeenCalledOnce();
+  expect(() => tap("failure", { dlg })).not.toThrow();
+});
