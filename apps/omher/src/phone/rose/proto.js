@@ -686,7 +686,8 @@ function draft(s){
  save();go('chat/'+key,true);$('#input').focus();toEnd()
 }
 function act(action,el){
- const [name,v]=action.split(':')
+ // The remainder is the intact control value, including fleet and session IDs.
+ const [name,v]=action.split(/:([\s\S]*)/,2)
  switch(name){
   case 'goto':go(v,!!sheet);break
   case 'sheet':if(v==='model'){modelQ='';provider='All'}show(v);break
