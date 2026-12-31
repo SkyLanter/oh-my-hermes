@@ -1,0 +1,475 @@
+"""Tailscale fleet readers for Windows NUCs (read-only).
+
+A machine alias listed in fleet-machines.json (next to this file) is read over
+Tailscale HTTP from the Rust omh-fleet-reader service on that NUC, instead of
+the stock POSIX SSH reader. The remote JSON is converted into the same
+gateway snapshot/history shapes the Machines view already renders.
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import os
+import re
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import gateway_projection as _projection
+
+
+SUBAGENT_CHANNEL = "Subagent chats"
+KANBAN_CHANNEL = "Kanban boards and runs"
+WORKER_CHANNEL = "Worker chats"
+OTHER_CHANNEL = "Worker and other chats"
+FLEET_CHANNELS = frozenset({SUBAGENT_CHANNEL, KANBAN_CHANNEL, WORKER_CHANNEL, OTHER_CHANNEL})
+FLEET_MODEL = "deepseek-v4.1-flash-1214"
+
+
+def project(method, data, combined=False):
+    """Validate fleet snapshots, allowing read-only fleet graph categories."""
+    rows = data.get("threads") if isinstance(data, dict) else None
+    if method != "gateway.snapshot" or data.get("unchanged") is True or not isinstance(rows, list):
+        return _projection.project(method, data, combined=combined)
+    categories, checked = [], []
+    for row in rows:
+        category = row.get("platform") if isinstance(row, dict) else None
+        if isinstance(category, str) and category in FLEET_CHANNELS:
+            categories.append(category)
+            checked.append({**row, "platform": "telegram"})
+        else:
+            categories.append(None)
+            checked.append(row)
+    result = _projection.project(method, {**data, "threads": checked}, combined=combined)
+    for thread, category in zip(result["threads"], categories):
+        if category is not None:
+            thread["platform"] = category
+    return result
+
+CONFIG = Path(__file__).with_name("fleet-machines.json")
+_LIMIT = 8 * 1024 * 1024
+
+
+def fleet_config():
+    try:
+        data = json.loads(CONFIG.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    machines = data.get("machines") if isinstance(data, dict) else None
+    return machines if isinstance(machines, dict) else {}
+
+
+def _display_model(value):
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    if value in {FLEET_MODEL, "deepseek/" + FLEET_MODEL}:
+        return FLEET_MODEL
+    return _s(value, 192)
+
+
+def _local_model():
+    """Read only the local display model and provider; never change configuration."""
+    home = os.environ.get("HERMES_HOME")
+    if not home and os.environ.get("LOCALAPPDATA"):
+        home = os.path.join(os.environ["LOCALAPPDATA"], "OMH-Stock-702", "hermes-home")
+    values = {}
+    if home:
+        try:
+            text = (Path(home) / "config.yaml").read_text(encoding="utf-8-sig")
+            active = False
+            for line in text.splitlines():
+                if line.startswith("model:"):
+                    active = True
+                    continue
+                if active and line and not line[0].isspace() and not line.startswith("#"):
+                    break
+                if active:
+                    match = re.match(r"^\s+(default|provider):\s*(.*?)\s*$", line)
+                    if match:
+                        values[match.group(1)] = match.group(2).strip("'\"")
+        except (OSError, UnicodeError):
+            pass
+    model = _display_model(values.get("default")) or FLEET_MODEL
+    provider = values.get("provider") or ("custom:openkodo" if model == FLEET_MODEL else "")
+    return model, provider
+
+
+def _thread_category(channel):
+    if channel in {"Subagent chat", "Spawned subagent (delegate_task)"}:
+        return SUBAGENT_CHANNEL
+    if channel == "Kanban board":
+        return KANBAN_CHANNEL
+    return OTHER_CHANNEL
+
+
+COMBINED = "all-nucs"
+MEMBERS = ("nuc1", "nuc2", "nuc3", "nuc4")
+LABELS = {"nuc1": "Retarded Hermes", "nuc2": "Slave 2", "nuc3": "Slave 3", "nuc4": "Slave 4"}
+
+
+def is_fleet(alias):
+    return isinstance(alias, str) and alias in fleet_config()
+
+
+def _h(*parts):
+    return hashlib.sha256("|".join(str(p) for p in parts).encode()).hexdigest()[:24]
+
+
+def _s(value, limit=512):
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        value = str(value)
+    value = value.replace("\0", "")
+    return value if len(value) <= limit else value[: limit - 1] + "…"
+
+
+def _n(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+class FleetReader:
+    def __init__(self, alias):
+        cfg = fleet_config().get(alias) or {}
+        self.alias = alias
+        self.url = str(cfg.get("url", "")).rstrip("/")
+        self.token = str(cfg.get("token", ""))
+        self.label = str(cfg.get("label", alias))
+        self.targets = {}
+        if not self.url.startswith("http://100."):
+            raise ValueError("Fleet machine URL must be a Tailscale http://100.x address.")
+
+    def close(self):
+        pass
+
+    def _get(self, path):
+        req = urllib.request.Request(self.url + path, headers={"Authorization": "Bearer " + self.token})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(req, timeout=8) as resp:
+                raw = resp.read(_LIMIT + 1)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise LookupError() from None
+            raise ValueError(f"Cannot read {self.label}: HTTP {exc.code}.") from None
+        except (urllib.error.URLError, OSError) as exc:
+            raise ValueError(f"Cannot reach {self.label} over Tailscale ({self.url}).") from exc
+        if len(raw) > _LIMIT:
+            raise ValueError(f"Response from {self.label} is too large.")
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise ValueError(f"Invalid response from {self.label}.") from None
+
+    def _thread(self, key, title, preview, updated, channel, count=None, model=""):
+        return {
+            "id": key, "profile": self.label, "platform": "telegram", "kind": "chat",
+            "channel": _s(channel, 128), "title": _s(title, 200), "preview": _s(preview, 220),
+            "model": _s(model, 192), "url": "", "link_kind": "", "chat_id": "", "thread_id": "",
+            "updated": _n(updated) or 0, "count": count, "thread": False,
+        }
+
+    def snapshot(self):
+        data = self._get("/v1/snapshot")
+        gw = data.get("gateway") or {}
+        state = gw.get("state")
+        threads = []
+        targets = {}
+        fresh = data.get("fresh_sessions")
+        if not isinstance(fresh, list):
+            fresh = data.get("sessions") or []
+        counts = {"desktop": 0, "worker": 0, "subagent": 0, "live": 0}
+        for s in fresh:
+            sid = s.get("id")
+            key = _h(self.alias, "s", sid)
+            targets[key] = ("s", sid)
+            source = s.get("source") or "local"
+            if source == "subagent":
+                kind, channel = "Subagent chat", "Subagent chat"
+                counts["subagent"] += 1
+            elif source in ("oneshot", "tool"):
+                kind, channel = "Worker chat", "Worker chat"
+                counts["worker"] += 1
+            else:
+                kind, channel = "Desktop chat", "Desktop chat"
+                counts["desktop"] += 1
+            threads.append(self._thread(
+                key, kind + " · " + (s.get("title") or sid or ""),
+                s.get("preview") or "", s.get("updated"), channel,
+                s.get("messages") if isinstance(s.get("messages"), int) else None, s.get("model") or ""))
+        for s in data.get("live_sessions") or []:
+            sid = s.get("id")
+            key = _h(self.alias, "l", sid)
+            targets[key] = ("l", sid)
+            counts["live"] += 1
+            threads.append(self._thread(
+                key, "Old Hermes :9120 · " + (s.get("title") or sid or ""),
+                s.get("preview") or "", s.get("updated"), "Old Hermes :9120 chat (" + str(s.get("source") or "") + ")",
+                s.get("messages") if isinstance(s.get("messages"), int) else None, s.get("model") or ""))
+        known_deleg = set()
+        for d in data.get("delegations") or []:
+            key = _h(self.alias, "d", d.get("id"))
+            known_deleg.add(d.get("id"))
+            targets[key] = ("d", d.get("id"))
+            threads.append(self._thread(
+                key, f"Subagent · {d.get('id')} · {d.get('state')}",
+                (d.get("summary") or d.get("goal") or ""), d.get("completed_at") or d.get("dispatched_at"),
+                "Spawned subagent (delegate_task)"))
+        for b in data.get("boards") or []:
+            key = _h(self.alias, "b", b.get("name"))
+            targets[key] = ("b", b.get("name"))
+            tasks = b.get("tasks") or []
+            preview = "; ".join(f"[{t.get('status')}] {t.get('title')}" for t in tasks[:4]) or "No cards"
+            latest = max([t.get("created_at") for t in tasks if isinstance(t.get("created_at"), (int, float))] or [0])
+            threads.append(self._thread(key, f"Kanban board · {b.get('name')} · {len(tasks)} cards",
+                                        preview, latest, "Kanban board", len(tasks)))
+        self.targets = targets
+        threads.sort(key=lambda t: (-(t["updated"] or 0), t["id"]))
+        for thread in threads:
+            thread["profile"] = self.alias
+            thread["platform"] = _thread_category(thread["channel"])
+        deleg = data.get("delegations") or []
+        recorded = sorted(
+            (s for s in fresh if isinstance(s, dict) and _display_model(s.get("model"))),
+            key=lambda s: _n(s.get("updated")) or 0, reverse=True,
+        )
+        model = _display_model(recorded[0].get("model")) if recorded else _local_model()[0]
+        provider = "custom:openkodo" if model == FLEET_MODEL else ""
+        channel_counts = {name: 0 for name in (SUBAGENT_CHANNEL, KANBAN_CHANNEL, WORKER_CHANNEL, OTHER_CHANNEL)}
+        board_cards = sum(len(b.get("tasks") or []) for b in data.get("boards") or [])
+        for thread in threads:
+            channel_counts[thread["platform"]] += 1
+        platforms = []
+        for channel_name, total in channel_counts.items():
+            if total or (self.alias != "nuc1" and channel_name in {SUBAGENT_CHANNEL, KANBAN_CHANNEL}):
+                status = f"{total} chats"
+                if channel_name == SUBAGENT_CHANNEL:
+                    status += f" · {len(data.get('subagents') or [])} subagents"
+                elif channel_name == KANBAN_CHANNEL:
+                    status = f"{total} boards · {board_cards} cards"
+                elif total == 1:
+                    status = "1 chat"
+                platforms.append({"name": channel_name, "state": status})
+        bot = {
+            "name": self.alias, "display": self.label, "host": self.url.split("//", 1)[-1],
+            "state": "online" if state == "running" else "offline",
+            "model": model, "provider": provider, "version": "Fresh 7.0.2",
+            "pid": gw.get("pid") if isinstance(gw.get("pid"), int) else None,
+            "agents": len(deleg), "omh": True, "files": [],
+            "platforms": platforms,
+        }
+        revision = _h(json.dumps(threads, sort_keys=True), json.dumps(bot, sort_keys=True))
+        return {"revision": revision, "truncated": False, "issues": 0, "bots": [bot], "threads": threads[:1500]}
+
+    def read(self, method, params):
+        return project(method, self._read(method, params)) if method != "gateway.status" else self._read(method, params)
+
+    def _read(self, method, params):
+        if method == "gateway.snapshot":
+            snap = self.snapshot()
+            if params.get("revision") == snap["revision"]:
+                return {"unchanged": True}
+            return snap
+        if method == "gateway.status":
+            return {"bots": self.snapshot()["bots"]}
+        if method == "gateway.history":
+            key = params.get("id")
+            if key not in self.targets:
+                self.snapshot()
+            target = self.targets.get(key)
+            if not target:
+                raise LookupError()
+            kind, ident = target
+            query = {"kind": kind, "id": ident}
+            before = params.get("before")
+            if isinstance(before, str) and before:
+                query["before"] = before
+            data = self._get("/v1/history?" + urllib.parse.urlencode(query))
+            messages = []
+            for i, m in enumerate(data.get("messages") or []):
+                role = m.get("role") if m.get("role") in ("user", "assistant") else "assistant"
+                messages.append({
+                    "id": _s(m.get("id") or str(i), 128) or str(i), "role": role,
+                    "author": _s(m.get("author"), 128), "text": _s(m.get("text"), 17000),
+                    "at": _n(m.get("at")),
+                })
+            nxt = data.get("before")
+            return {"before": nxt if isinstance(nxt, str) and nxt else None, "messages": messages[-80:]}
+        if method == "gateway.usage":
+            return {"rows": [], "issues": 0}
+        if method == "gateway.document":
+            raise LookupError()
+        raise ValueError("Unknown gateway view.")
+
+
+class CombinedFleetReader(FleetReader):
+    """Read all configured NUCs together; route each transcript to its own NUC."""
+
+    def __init__(self):
+        self.alias = COMBINED
+        self.label = "All NUCs"
+        configured = fleet_config().get(COMBINED) or {}
+        members = configured.get("members") or list(MEMBERS)
+        if (not isinstance(members, list) or not members
+                or any(not isinstance(a, str) or a not in MEMBERS for a in members)
+                or len(set(members)) != len(members)):
+            raise ValueError("Invalid combined fleet configuration.")
+        self.members = list(members)
+        self.readers = {}
+
+    def _member(self, alias):
+        if alias not in self.readers:
+            self.readers[alias] = FleetReader(alias)
+        return self.readers[alias]
+
+    def close(self):
+        for reader in self.readers.values():
+            reader.close()
+        self.readers.clear()
+
+    def _fetch(self, alias):
+        try:
+            reader = self._member(alias)
+            snap = project("gateway.snapshot", reader.snapshot())
+            return alias, snap, None
+        except (OSError, LookupError, ValueError, KeyError, TypeError, AttributeError):
+            return alias, None, True
+
+    def snapshot(self):
+        # Construct members before threading; each NUC has its own reader state.
+        for alias in self.members:
+            try:
+                self._member(alias)
+            except ValueError:
+                pass
+        with ThreadPoolExecutor(max_workers=len(self.members)) as pool:
+            results = list(pool.map(self._fetch, self.members))
+        bots, threads = [], []
+        issues = 0
+        truncated = False
+        successes = 0
+        for alias, snap, failed in results:
+            label = LABELS[alias]
+            if failed:
+                issues += 1
+                bots.append({
+                    "name": alias, "display": label, "host": "", "state": "offline",
+                    "model": "", "provider": "", "version": "", "pid": None,
+                    "agents": 0, "omh": True, "files": [],
+                    "platforms": [{"name": f"Cannot reach {label} over Tailscale", "state": "offline"}],
+                })
+                continue
+            successes += 1
+            issues += snap.get("issues") or 0
+            truncated = truncated or snap["truncated"]
+            bots.extend(snap["bots"])
+            for thread in snap["threads"]:
+                threads.append({
+                    **thread,
+                    "profile": alias,
+                    **({"platform": OTHER_CHANNEL} if alias == "nuc1" else {}),
+                    "id": alias + "::" + thread["id"],
+                    "title": _s(f"[{label}] " + thread["title"], 200),
+                })
+        if not successes:
+            raise ValueError("Cannot reach any NUC over Tailscale.")
+        threads.sort(key=lambda t: (-(t["updated"] or 0), t["id"]))
+        truncated = truncated or len(threads) > 1500
+        threads = threads[:1500]
+        bots = fleet_graph_bots(bots)
+        revision = _h(json.dumps([threads, bots, issues, truncated], sort_keys=True))
+        return {"revision": revision, "truncated": truncated, "issues": issues,
+                "bots": bots, "threads": threads}
+
+    def read(self, method, params):
+        if method == "gateway.snapshot":
+            snap = self.snapshot()
+            if params.get("revision") == snap["revision"]:
+                return {"unchanged": True}
+            return project(method, snap, combined=True)
+        if method == "gateway.status":
+            return {"bots": self.snapshot()["bots"]}
+        if method in ("gateway.history", "gateway.detail", "history", "detail"):
+            ident = params.get("id")
+            if not isinstance(ident, str):
+                raise LookupError()
+            alias, sep, key = ident.partition("::")
+            if not sep or alias not in self.members or not key:
+                raise LookupError()
+            return self._member(alias).read("gateway.history", {**params, "id": key})
+        if method == "gateway.document":
+            alias = params.get("profile")
+            if isinstance(alias, str) and alias in self.members:
+                return self._member(alias).read(method, params)
+            raise LookupError()
+        if method == "gateway.usage":
+            return {"rows": [], "issues": 0}
+        raise ValueError("Unknown gateway view.")
+
+
+def fleet_graph_bots(bots):
+    """Gateway map: SCAR desktop -> Retarded Hermes -> Slave 2, Slave 3, Slave 4.
+    The built-in map has three columns. The first lane connects SCAR to
+    Retarded Hermes; the second lane continues from Retarded Hermes to the
+    slave bots and each slave's own chat categories."""
+    by_name = {b.get("name"): dict(b) for b in bots}
+    local_model, local_provider = _local_model()
+
+    def fallback(key):
+        return {
+            "name": key, "display": LABELS[key], "host": "", "state": "offline",
+            "model": local_model, "provider": local_provider, "version": "", "pid": None,
+            "agents": 0, "omh": True, "files": [], "platforms": [],
+        }
+
+    brain = by_name.get("nuc1") or fallback("nuc1")
+    brain["display"] = "Retarded Hermes"
+    brain["platforms"] = []
+    brain["state"] = "shared"
+    brain["host"] = "scar"
+    if not brain.get("model"):
+        brain["model"], brain["provider"] = local_model, local_provider
+
+    desktop = {
+        "name": "scar", "display": "SCAR · personal desktop", "host": "SCAR",
+        "state": "online", "model": local_model, "provider": local_provider, "version": "Fresh 7.0.2",
+        "pid": None, "agents": 1, "omh": True, "files": [],
+        "platforms": [],
+    }
+    # The renderer uses the host's name as the root label and requires each root
+    # to be online. This display-only continuation lets every slave be a bot node.
+    continuation = {
+        "name": "Retarded Hermes", "display": "Retarded Hermes", "host": "nuc1",
+        "state": "online", "model": brain["model"], "provider": brain["provider"],
+        "version": brain.get("version") or "", "pid": brain.get("pid"),
+        "agents": 3, "omh": True, "files": [], "platforms": [],
+    }
+    workers = []
+    for key in ("nuc2", "nuc3", "nuc4"):
+        worker = by_name.get(key) or fallback(key)
+        online = worker.get("state") == "online"
+        worker["display"] = LABELS[key]
+        worker["state"] = "shared"
+        worker["host"] = continuation["name"]
+        if not worker.get("model"):
+            worker["model"], worker["provider"] = local_model, local_provider
+        platforms = [dict(p) for p in worker.get("platforms") or [] if p.get("name") in FLEET_CHANNELS]
+        for name in (SUBAGENT_CHANNEL, KANBAN_CHANNEL):
+            if not any(p["name"] == name for p in platforms):
+                platforms.append({"name": name, "state": "No recorded chats" if online else "offline"})
+        if not online:
+            platforms = [{"name": p["name"], "state": "offline"} for p in platforms]
+        worker["platforms"] = platforms
+        workers.append(worker)
+    return [desktop, brain, continuation, *workers]
+
+
+def open_fleet(alias):
+    if alias == COMBINED:
+        return CombinedFleetReader()
+    return FleetReader(alias)
