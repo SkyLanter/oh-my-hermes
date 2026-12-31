@@ -137,7 +137,7 @@ function totals(rows) {
 function breakdown(rows, sum) {
   const details = [
     ["Cache read", number(sum.cacheRead)], ["Cache write", number(sum.cacheWrite)],
-    ["Reasoning", number(sum.reasoning)], ["Recorded", cash(sum.actual)], ["Estimated", cash(sum.estimated)],
+    ["Reasoning", number(sum.reasoning)], ["Recorded", cash(sum.actual)], ["Estimated cost (DeepSeek API price)", cash(sum.estimated)],
   ]
   return `<div class="gwi-detail">
     <div class="gwi-stats">${details.map(([label, value]) => `<div><small>${label}</small><b>${value}</b></div>`).join("")}</div>
@@ -176,16 +176,21 @@ export function gatewayUsage(g) {
   models.sort((a, b) => volume(b) - volume(a) || b.sum.calls - a.sum.calls)
   const labels = distinctModelLabels(models.map(m => m.rows[0]))
   const peak = models.length ? volume(models[0]) : 0
+  const providerCosts = [0, 0, 0]
+  for (const row of rows) {
+    if (Number.isFinite(row.estimated)) providerCosts[row.provider === "custom:openkodo" ? 0 : row.provider === "custom:routerplus" ? 1 : 2] += row.estimated
+  }
+  const providerCostNote = providerCosts.map((v, i) => ["OpenKodo", "RouterPlus", "Other"][i] + " $" + v.toFixed(v > 0 && v < 0.01 ? 4 : 2)).join(" · ")
   const sum = totals(rows)
   const summary = [
     ["Calls", number(sum.calls), "usage"], ["Input tokens", number(sum.input), "arrow"], ["Output tokens", number(sum.output), "arrow"],
-    ["Recorded cost", cash(sum.actual), "review"], ["Estimated cost", cash(sum.estimated), "clock"],
+    ["Recorded cost", cash(sum.actual), "review"], ["Estimated cost (DeepSeek API price)", cash(sum.estimated), "clock"],
   ]
   const warning = g.usage.issues ? `<p class="gwi-warning" role="status">Usage unavailable for ${count(g.usage.issues, "source")}.</p>` : ""
   return `<section class="gwi">${title}${warning}${!models.length ? '<p class="dim">No model usage recorded.</p>' :
     `<div class="gwi-summary"><div class="gwi-stats">
       ${summary.map(([label, value, glyph]) => `<div><small>${icon(glyph)}${label}</small><b>${value}</b></div>`).join("")}</div>
-      <small>Costs cover known amounts only. Estimates can overlap recorded costs.</small></div>
+      <small>Costs cover known amounts only. Estimates can overlap recorded costs.</small><br><small>Estimated cost by provider: ${providerCostNote}. RouterPlus: 2× at all times; other providers: DeepSeek peak or off-peak rates by time.</small></div>
     <label class="gw-model-search">${icon("search")}<input id="gw-model-find" data-gw="find-model" type="search" aria-label="Find model or provider" placeholder="Find model or provider" autocomplete="off"></label>
     <div class="gwi-list"><div class="gwi-row"><span>Model &amp; provider (${number(models.length)})</span>
       <span>Calls</span><span>Input</span><span>Output</span></div>

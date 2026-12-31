@@ -464,6 +464,246 @@ fn session_transcript(db: &Connection, key: &str) -> Vec<Value> {
     msgs
 }
 
+// Official DeepSeek-V4.1-Flash-1214 API prices (USD per 1M tokens):
+// https://api-docs.deepseek.com/quick_start/pricing
+// Off-peak: 0.15 input, 0.003 cache hit, 0.60 output. Peak is 2x.
+// Reasoning tokens are included in output_tokens; input_tokens is uncached.
+fn estimate_deepseek_v41_flash_usd(model: &str, input: i64, output: i64, cache_read: i64) -> Option<f64> {
+    let m = model.trim().to_ascii_lowercase();
+    let is_flash = matches!(
+        m.as_str(),
+        "deepseek-v4.1-flash-1214"
+            | "deepseek/deepseek-v4.1-flash-1214"
+            | "deepseek-flash"
+            | "deepseek/deepseek-flash"
+    );
+    if !is_flash || (input <= 0 && output <= 0 && cache_read <= 0) {
+        return None;
+    }
+    let usd = (input.max(0) as f64 * 0.15
+        + cache_read.max(0) as f64 * 0.003
+        + output.max(0) as f64 * 0.60)
+        / 1_000_000.0;
+    if usd.is_finite() && usd >= 0.0 { Some(usd) } else { None }
+}
+
+// Published Chinese holiday ranges, inclusive (YYYYMMDD), China time UTC+8.
+// Sources: https://www.gov.cn announcements for 2026 and 2027.
+const DEEPSEEK_CHINA_HOLIDAYS: &[(i64, i64)] = &[
+    (20270101, 20270103),
+    (20270205, 20270213),
+    (20270403, 20270405),
+    (20270501, 20270505),
+    (20270609, 20270609),
+    (20270915, 20270915),
+    (20271001, 20271007),
+];
+
+fn deepseek_civil_date(days: i64) -> i64 {
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    y * 10000 + m * 100 + d
+}
+
+fn deepseek_is_peak(ts: f64) -> bool {
+    let secs = ts.floor() as i64;
+    let day = secs.div_euclid(86400);
+    let weekday = (day + 3).rem_euclid(7); // Monday = 0; 1970-01-01 was Thursday
+    let hour = secs.rem_euclid(86400) / 3600;
+    let china_date = deepseek_civil_date((secs + 8 * 3600).div_euclid(86400));
+    weekday < 5
+        && ((1..4).contains(&hour) || (6..10).contains(&hour))
+        && !DEEPSEEK_CHINA_HOLIDAYS.iter().any(|&(a, b)| china_date >= a && china_date <= b)
+}
+
+// state.db stores per-session aggregates, not per-call token counts.
+// Rows entirely within one rate period are exact for the recorded timestamps.
+// For rows crossing a boundary, split by that session's assistant-message
+// timestamps, falling back to elapsed time if no such messages exist.
+fn deepseek_peak_fraction(db: &Connection, session: &str, first: Option<f64>, last: Option<f64>) -> f64 {
+    let (start, end) = match (first, last) {
+        (Some(a), Some(b)) => (a.min(b), a.max(b)),
+        (Some(a), None) | (None, Some(a)) => (a, a),
+        (None, None) => return 0.0,
+    };
+    let initial = deepseek_is_peak(start);
+    let mut peak_time = 0.0;
+    let mut t = start;
+    let mut mixed = deepseek_is_peak(end) != initial;
+    let mut steps = 0;
+    while t < end && steps < 24 * 366 {
+        let next = (((t / 3600.0).floor() + 1.0) * 3600.0).min(end);
+        let p = deepseek_is_peak(t);
+        if p { peak_time += next - t; }
+        if p != initial { mixed = true; }
+        t = next;
+        steps += 1;
+    }
+    if !mixed { return if initial { 1.0 } else { 0.0 }; }
+    let mcols = columns(db, "messages");
+    if ["session_id", "role", "timestamp"].iter().all(|c| mcols.contains(*c)) {
+        if let Ok(mut st) = db.prepare(
+            "SELECT timestamp FROM messages WHERE session_id = ?1 AND role = 'assistant' AND timestamp >= ?2 AND timestamp <= ?3"
+        ) {
+            if let Ok(iter) = st.query_map(rusqlite::params![session, start, end], |r| Ok(num(r, 0))) {
+                let mut total = 0usize;
+                let mut peak = 0usize;
+                for ts in iter.flatten().flatten() {
+                    total += 1;
+                    if deepseek_is_peak(ts) { peak += 1; }
+                }
+                if total > 0 { return peak as f64 / total as f64; }
+            }
+        }
+    }
+    if end > t {
+        // Unusually long interval: keep the rows bounded by scanning days only above.
+        return peak_time / (t - start).max(1.0);
+    }
+    if end > start { peak_time / (end - start) } else if initial { 1.0 } else { 0.0 }
+}
+
+fn usage_rows_from_db(db: &Connection, profile: &str) -> Vec<Value> {
+    let cols = columns(db, "session_model_usage");
+    if cols.is_empty() {
+        return Vec::new();
+    }
+    let cost_expr = |kind: &str| -> String {
+        let field = format!("{}_cost_usd", kind);
+        if !cols.contains(&field) {
+            return "NULL".into();
+        }
+        let status = if cols.contains("cost_status") {
+            format!(" OR cost_status = '{}'", kind)
+        } else {
+            String::new()
+        };
+        format!("SUM(CASE WHEN {} > 0{} THEN {} END)", field, status, field)
+    };
+    let session = if cols.contains("session_id") { "session_id" } else { "''" };
+    let sql = format!(
+        "SELECT model, billing_provider, COALESCE(SUM(api_call_count), 0), \
+                COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), \
+                COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cache_write_tokens), 0), \
+                COALESCE(SUM(reasoning_tokens), 0), {}, {}, MIN(first_seen), MAX(last_seen), {} \
+         FROM session_model_usage GROUP BY model, billing_provider, {}, first_seen, last_seen",
+        cost_expr("actual"),
+        cost_expr("estimated"),
+        session,
+        session,
+    );
+    let Ok(mut stmt) = db.prepare(&sql) else { return Vec::new() };
+
+    let Ok(iter) = stmt.query_map([], |r| {
+        let model = clip(&text(r, 0), 256);
+        let provider = clip(&text(r, 1), 256);
+        let cnt = |idx: usize| -> i64 { r.get::<_, i64>(idx).unwrap_or(0).max(0) };
+        let opt_num = |idx: usize| -> Value {
+            match num(r, idx) {
+                Some(v) if v.is_finite() && v >= 0.0 => json!(v),
+                _ => Value::Null,
+            }
+        };
+        let input_tok = cnt(3);
+        let output_tok = cnt(4);
+        let cache_read_tok = cnt(5);
+        let estimated = match estimate_deepseek_v41_flash_usd(&model, input_tok, output_tok, cache_read_tok) {
+            Some(v) => {
+                let clean = |i: usize| num(r, i).filter(|v| v.is_finite() && *v >= 0.0);
+                // Boss specified that RouterPlus always charges the peak rate.
+                let peak = if provider.trim().eq_ignore_ascii_case("custom:routerplus") {
+                    1.0
+                } else {
+                    deepseek_peak_fraction(db, &text(r, 12), clean(10), clean(11))
+                };
+                json!(v * (1.0 + peak))
+            }
+            None => opt_num(9),
+        };
+        Ok(json!({
+            "profile": profile,
+            "model": if model.is_empty() { "unknown".to_string() } else { model },
+            "provider": provider,
+            "calls": cnt(2),
+            "input": input_tok,
+            "output": output_tok,
+            "cacheRead": cache_read_tok,
+            "cacheWrite": cnt(6),
+            "reasoning": cnt(7),
+            "actual": opt_num(8),
+            "estimated": estimated,
+            "first": opt_num(10),
+            "last": opt_num(11),
+        }))
+    }) else { return Vec::new() };
+    // Recombine the per-session rows into the existing model/provider rows.
+    let mut merged: Vec<Value> = Vec::new();
+    let mut index: HashMap<(String, String), usize> = HashMap::new();
+    for row in iter.flatten() {
+        let key = (row["model"].as_str().unwrap_or("").to_string(), row["provider"].as_str().unwrap_or("").to_string());
+        if let Some(&i) = index.get(&key) {
+            let m = &mut merged[i];
+            for k in ["calls", "input", "output", "cacheRead", "cacheWrite", "reasoning"] {
+                m[k] = json!(m[k].as_i64().unwrap_or(0) + row[k].as_i64().unwrap_or(0));
+            }
+            for k in ["actual", "estimated"] {
+                if let Some(v) = row[k].as_f64() {
+                    m[k] = json!(m[k].as_f64().unwrap_or(0.0) + v);
+                }
+            }
+            if let Some(v) = row["first"].as_f64() {
+                m["first"] = json!(m["first"].as_f64().map_or(v, |old| old.min(v)));
+            }
+            if let Some(v) = row["last"].as_f64() {
+                m["last"] = json!(m["last"].as_f64().map_or(v, |old| old.max(v)));
+            }
+        } else {
+            index.insert(key, merged.len());
+            merged.push(row);
+        }
+    }
+    merged
+}
+
+
+fn usage(cfg: &Cfg) -> Value {
+    let mut rows: Vec<Value> = Vec::new();
+    let mut issues: i64 = 0;
+    let mut db_paths: Vec<PathBuf> = vec![cfg.home.join("state.db")];
+    let profiles_dir = cfg.home.join("profiles");
+    if let Ok(entries) = fs::read_dir(&profiles_dir) {
+        let mut extra: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path().join("state.db"))
+            .filter(|p| p.is_file())
+            .collect();
+        extra.sort();
+        db_paths.extend(extra);
+    }
+    for path in db_paths {
+        if !path.is_file() {
+            continue;
+        }
+        match open_ro(&path) {
+            Ok(db) => rows.extend(usage_rows_from_db(&db, &cfg.name)),
+            Err(_) => issues += 1,
+        }
+    }
+    rows.sort_by(|a, b| {
+        let la = a.get("last").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let lb = b.get("last").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        lb.partial_cmp(&la).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    json!({ "rows": rows, "issues": issues })
+}
+
 fn snapshot(cfg: &Cfg) -> Value {
     let mut data = json!({"name": cfg.name, "time": now(), "gateway": gateway_status(&cfg.home)});
     match open_ro(&cfg.home.join("state.db")) {
@@ -673,6 +913,7 @@ fn handle(mut stream: TcpStream, cfg: Arc<Cfg>) {
         }
         match path {
             "/v1/snapshot" => (200, snapshot(&cfg)),
+            "/v1/usage" => (200, usage(&cfg)),
             "/v1/health" => control::health(&cfg),
             "/v1/session" => {
                 let sid = q.get("session_id").or_else(|| q.get("id")).cloned().unwrap_or_default();
@@ -804,5 +1045,94 @@ mod session_filter_tests {
         let expected: HashSet<String> = ["local", "desktop", "tui", "gui"]
             .iter().map(|s| s.to_string()).collect();
         assert_eq!(ids(&db, false), expected);
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+
+    #[test]
+    fn usage_rows_aggregates_session_model_usage() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "create table session_model_usage (
+                session_id text, model text, billing_provider text,
+                api_call_count integer, input_tokens integer, output_tokens integer,
+                cache_read_tokens integer, cache_write_tokens integer, reasoning_tokens integer,
+                actual_cost_usd real, estimated_cost_usd real, cost_status text,
+                first_seen real, last_seen real
+            );
+            insert into session_model_usage values
+                ('s1','deepseek/deepseek-v4.1-flash-1214','custom:openkodo',3,1000,200,500,0,50,0.0,0.01,'estimated',100.0,150.0),
+                ('s2','deepseek/deepseek-v4.1-flash-1214','custom:openkodo',2,500,100,250,10,25,0.0,0.02,'estimated',120.0,200.0);"
+        ).unwrap();
+        let rows = usage_rows_from_db(&db, "nuc1");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["calls"], 5);
+        assert_eq!(rows[0]["input"], 1500);
+        assert_eq!(rows[0]["output"], 300);
+        assert!(rows[0]["actual"].is_null());
+        assert!((rows[0]["estimated"].as_f64().unwrap() - 0.00040725).abs() < 1e-9);
+    }
+
+    #[test]
+    fn usage_rows_estimates_deepseek_v41_flash_when_db_cost_missing() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "create table session_model_usage (
+                session_id text, model text, billing_provider text,
+                api_call_count integer, input_tokens integer, output_tokens integer,
+                cache_read_tokens integer, cache_write_tokens integer, reasoning_tokens integer,
+                actual_cost_usd real, estimated_cost_usd real, cost_status text,
+                first_seen real, last_seen real
+            );
+            insert into session_model_usage values
+                ('s1','deepseek-v4.1-flash-1214','custom:openkodo',10,1000000,500000,2000000,0,100000,0.0,0.0,'unknown',100.0,200.0);"
+        ).unwrap();
+        let rows = usage_rows_from_db(&db, "nuc1");
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0]["actual"].is_null());
+        let est = rows[0]["estimated"].as_f64().unwrap();
+        assert!((est - 0.456).abs() < 1e-9, "got {}", est);
+    }
+
+    #[test]
+    fn usage_rows_handles_missing_table() {
+        let db = Connection::open_in_memory().unwrap();
+        assert!(usage_rows_from_db(&db, "nuc1").is_empty());
+    }
+}
+
+
+#[cfg(test)]
+mod deepseek_peak_tests {
+    use super::*;
+
+    #[test]
+    fn peak_boundaries_weekends_and_holidays() {
+        // 2026-12-30 Wednesday, 2027-01-01 Friday (Chinese holiday), 2027-01-02 Saturday.
+        let wed = 1798588800.0;
+        assert_eq!(deepseek_civil_date((wed as i64) / 86400), 20261230);
+        for (h, expected) in [(0, false), (1, true), (3, true), (4, false), (5, false), (6, true), (9, true), (10, false), (23, false)] {
+            assert_eq!(deepseek_is_peak(wed + h as f64 * 3600.0), expected, "hour {}", h);
+        }
+        assert!(!deepseek_is_peak(wed + 2.0 * 86400.0 + 3600.0));
+        assert!(!deepseek_is_peak(wed + 3.0 * 86400.0 + 3600.0));
+    }
+
+    #[test]
+    fn mixed_usage_rows_split_by_session_message_times() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "create table messages(session_id text, role text, timestamp real);
+             insert into messages values ('s','assistant',1798588800),
+                ('s','assistant',1798592400),('s','assistant',1798594200),('s','user',1798588900);"
+        ).unwrap();
+        let f = deepseek_peak_fraction(&db, "s", Some(1798588800.0), Some(1798596000.0));
+        assert!((f - 2.0 / 3.0).abs() < 1e-9);
+        let f = deepseek_peak_fraction(&db, "none", Some(1798588800.0), Some(1798596000.0));
+        assert!((f - 0.5).abs() < 1e-9);
+        assert_eq!(deepseek_peak_fraction(&db, "s", Some(1798592400.0), Some(1798592400.0)), 1.0);
     }
 }
