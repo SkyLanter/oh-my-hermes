@@ -203,7 +203,9 @@ body{background:transparent}
 
 .reviewLink small{min-width:0;max-width:46%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
-.cardBody p{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+/* Keep the decision and its final qualifier above the action buttons.
+   The parent list already scrolls, including with large text. */
+.cardBody p{overflow-wrap:anywhere;white-space:pre-line}
 
 .sheet .choice small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 
