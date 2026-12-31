@@ -247,7 +247,7 @@ export function startLive(): void {
     store,
     threadKey,
     chipsFor,
-    async saveProfile(bot: string, v: { name: string; description: string; avatar?: string | null }) {
+    async saveProfile(bot: string, v: { name: string; description: string; title?: string; avatar?: string | null }) {
       const r = await fetch("/rose/profile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

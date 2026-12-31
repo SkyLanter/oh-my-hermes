@@ -383,6 +383,11 @@ fn profile_dir(cfg: &Cfg, bot: &str) -> Option<PathBuf> {
     if d.is_dir() { Some(d) } else { None }
 }
 
+
+fn hermes_python() -> String {
+    let python = r"C:\hermes\payload\hermes-agent\venv\Scripts\python.exe";
+    if Path::new(python).is_file() { python.to_string() } else { env::var("LOCALAPPDATA").map(|l| format!(r"{}\OMH-Stock-702\venv\Scripts\python.exe", l)).unwrap_or_default() }
+}
 fn stamp() -> String {
     let d = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     d.to_string()
@@ -487,6 +492,9 @@ fn rose_route(c: &mut TcpStream, method: &str, path: &str, h: &HashMap<String, S
             if bot.contains(':') {
                 return respond(c, 400, "application/json", br#"{"error":"Profiles of bots on another machine are edited on that machine."}"#);
             }
+            if body.get("soul").is_some() || body.get("model").is_some() || body.get("provider").is_some() {
+                return respond(c, 400, "application/json", br#"{"error":"SOUL.md and the model cannot be changed here."}"#);
+            }
             let Some(dir) = profile_dir(cfg, &bot) else {
                 return respond(c, 404, "application/json", br#"{"error":"unknown profile"}"#);
             };
@@ -523,6 +531,20 @@ fn rose_route(c: &mut TcpStream, method: &str, path: &str, h: &HashMap<String, S
                     Ok(o) if o.status.success() => applied.push("description"),
                     Ok(o) => return respond(c, 500, "application/json", json!({"error": format!("description not saved: {}", String::from_utf8_lossy(&o.stderr).chars().take(200).collect::<String>())}).to_string().as_bytes()),
                     Err(e) => return respond(c, 500, "application/json", json!({"error": format!("description not saved: {}", e)}).to_string().as_bytes()),
+                }
+            }
+            if let Some(title) = body.get("title").and_then(|v| v.as_str()) {
+                let title = title.trim();
+                if title.len() > 64 || title.contains('\n') {
+                    return respond(c, 400, "application/json", br#"{"error":"Title must be one line, at most 64 characters."}"#);
+                }
+                let code = "import sys, json\nfrom pathlib import Path\nfrom hermes_cli.profiles import _existing_profile_dir, _load_yaml_dict\nfrom utils import atomic_yaml_write\nbot, title = sys.argv[1], sys.argv[2]\nd = _existing_profile_dir(bot)[1]\np = d / 'profile.yaml'\nexisting = _load_yaml_dict(p) or {}\nui = existing.get('ui_meta') if isinstance(existing.get('ui_meta'), dict) else {}\nbots = ui.get('hermes-bots') if isinstance(ui.get('hermes-bots'), dict) else {}\nif title:\n    bots['title'] = title\nelse:\n    bots.pop('title', None)\nif bots:\n    ui['hermes-bots'] = bots\nelse:\n    ui.pop('hermes-bots', None)\nif ui:\n    existing['ui_meta'] = ui\nelse:\n    existing.pop('ui_meta', None)\natomic_yaml_write(p, existing, sort_keys=False)\n";
+                let python = hermes_python();
+                let st = Command::new(&python).args(["-c", code, &bot, title]).env("HERMES_HOME", &cfg.hermes_home).output();
+                match st {
+                    Ok(o) if o.status.success() => applied.push("title"),
+                    Ok(o) => return respond(c, 500, "application/json", json!({"error": format!("title not saved: {}", String::from_utf8_lossy(&o.stderr).chars().take(200).collect::<String>())}).to_string().as_bytes()),
+                    Err(e) => return respond(c, 500, "application/json", json!({"error": format!("title not saved: {}", e)}).to_string().as_bytes()),
                 }
             }
             if let Some(av) = body.get("avatar") {

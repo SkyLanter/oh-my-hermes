@@ -153,7 +153,7 @@ function homeList(){
  if(dot&&['All','Working'].includes(homeFilter)&&matches(dot.display_name+' dot coordinator')){
   h+=btn('goto:watch/'+dot.name,avatarFor('dot')+row('<strong>'+E(dot.display_name)+'</strong>','Main coordinator'+(lastText(dot)?' · '+E(lastText(dot).slice(0,60)):''))+arrow(),'row homeDot')
  }
- const slaves=all.filter(b=>L.kindOf(b.name)==='slave')
+ const slaves=all.filter(b=>L.kindOf(b.name)==='slave').sort((a,b)=>((a.display_name.match(/(\d)/)||[0,9])[1])-((b.display_name.match(/(\d)/)||[0,9])[1]))
  const reviewers=all.filter(b=>L.kindOf(b.name)==='reviewer')
  const others=all.filter(b=>b!==head&&b!==dot&&!slaves.includes(b)&&!reviewers.includes(b))
  const groups=[]
@@ -173,7 +173,7 @@ function homeList(){
   let content=''
   if(homeFilter!=='Reviewers')content+=btn('goto:watch/'+s.name,avatarFor(s.name,online)+row('<div class="row"><strong>'+E(s.display_name)+'</strong><span class="grow"></span>'+badge(online?(s.running||L.chatOf(s.name)?.turn?'Working':'Online'):'Offline',online?(s.running||L.chatOf(s.name)?.turn?'green':'green'):'gray')+'</div>',E(task)),'row bot')
   for(const r of g.reviewers){
-   content+=btn('goto:watch/'+r.name,avatarFor(r.name)+'<span class="grow">Reviewer · '+E(reviewerMachine(r))+'</span><small>'+E(lastText(r).slice(0,28)||'Watch only')+'</small>'+arrow(),'row reviewLink')
+   content+=btn('goto:watch/'+r.name,avatarFor(r.name)+'<span class="grow">Reviewer · '+E(reviewerMachine(r))+'</span><small class="ellip">'+E(lastText(r).slice(0,42)||'Watch only')+'</small>'+arrow(),'row reviewLink')
   }
   if(content)cards+='<div class="machine">'+content+'</div>'
  }
@@ -243,7 +243,7 @@ function dayLabel(ts){
  if(d.toDateString()===y.toDateString())return 'Yesterday'
  return d.toLocaleDateString('en-US',{month:'short',day:'numeric'})
 }
-function diagramFor(code){return mermaidSvg(code)}
+function diagramFor(code){try{return mermaidSvg(code)}catch(e){return null}}
 function transcript(){
  const key=chatKeyOf()
  L.ensureOpen(id,chatThread())
@@ -331,8 +331,10 @@ function liveJobs(){
    jobs.set(key,j)
   }
   for(const s of m.sessions||[]){
-   if(!['kanban','local','oneshot','tool','subagent','cli','tui'].includes(s.source))continue
-   const key=ridOf(s.title)||('s-'+m.id+'-'+s.id)
+   const rid=ridOf(s.title)
+   if(!rid && s.source!=='kanban')continue
+   if(s.source==='subagent' && !rid)continue
+   const key=rid||('s-'+m.id+'-'+s.id)
    const j=jobs.get(key)||{id:key,name:'',mode:'Done',leads:[],tasks:[],sessions:[]}
    j.sessions.push({...s,machine:m})
    if(!j.leads.includes(m))j.leads.push(m)
@@ -342,17 +344,20 @@ function liveJobs(){
  const out=[]
  for(const j of jobs.values()){
   const titles=[...j.tasks.map(t=>t.title),...j.sessions.map(s=>s.title)]
-  j.name=(titles[0]||j.id).replace(/\[rid:[^\]]+\]\s*/,'').slice(0,80)
+  const named=titles.map(t=>String(t||'').replace(/\[rid:[^\]]+\]\s*/,'').replace(/^TESTS\s+/i,'').trim()).filter(t=>t && !/^subagent:/i.test(t) && !/^context:/i.test(t))
+  j.name=(named[0]||titles[0]||j.id).replace(/\[rid:[^\]]+\]\s*/,'').slice(0,80)
   const st=j.tasks.map(t=>t.status)
   const recent=Math.max(0,...j.sessions.map(s=>s.updated||0),...j.tasks.map(t=>t.created_at||0))
   const running=st.some(x=>x==='running'||x==='ready'||x==='todo')||j.sessions.some(s=>Date.now()/1000-(s.updated||0)<180)
   const review=j.tasks.some(t=>/review/i.test(t.assignee||'')&&t.status!=='done'&&t.status!=='archived')||titles.some(t=>/review/i.test(t))&&running
   j.mode=review?'Review':running?'Running':st.some(x=>x==='blocked')?'Review':'Done'
   j.updated=recent
-  j.short=j.id.startsWith('s-')?j.id.slice(-4):j.id.replace(/^astra-wf-\d+-/,'')
+  const back=(j.name.match(/Backlog\s+(\d+)/i)||[])[1]
+  j.short=back?('#'+back):(j.id.startsWith('s-')?j.id.slice(-4):j.id.replace(/^dot-astra-\d+-\d+-/,'#').replace(/^astra-wf-\d+-/,'')).slice(0,18)
   out.push(j)
  }
- out.sort((a,b)=>(b.updated||0)-(a.updated||0))
+ const rank=m=>m==='Running'?0:m==='Review'?1:2
+ out.sort((a,b)=>rank(a.mode)-rank(b.mode)||(b.updated||0)-(a.updated||0))
  return out.slice(0,40)
 }
 function jobById(jid){return liveJobs().find(j=>j.id===jid)}
@@ -415,8 +420,8 @@ function percent(j){
  const done=all.filter(t=>t.status==='done'||t.status==='archived').length
  return Math.round(done*100/all.length)
 }
-function jobCard(j){
- const open=state.expanded[j.id],p=percent(j)
+function jobCard(j,first){
+ const open=(j.id in state.expanded)?state.expanded[j.id]:!!first,p=percent(j)
  const review=j.leads[0]
  return rows(twist('expand:'+j.id,'<div class="row"><span class="id">'+E(j.short)+'</span><span class="grow"></span>'+badge(j.mode,j.mode==='Running'?'rose':j.mode==='Review'?'violet':'green')+ic(open?'up':'down')+'</div><strong>'+E(j.name)+'</strong><div class="line"><span class="progress grow"><i style="width:'+p+'%"></i></span><small>'+p+'%</small></div>','job','',open)+
  (open?j.leads.map(m=>lead(j,m)).join(''):''))
@@ -430,7 +435,7 @@ function fleet(){
  return header('Fleet',live+btn('goto:chat/'+(h?h.name:'default')+'/main',ic('chats'),'','Talk to Retarded Hermes'))+
  '<div class="scroll">'+chips(['All','Running','Review','Done'],jobFilter,'jobs')+
  '<div class="heading edge">Jobs <span class="muted">'+list.length+'</span><span class="grow"></span>'+btn('fold',ic('compact')+'Collapse all')+'</div>'+
- (list.length?list.map(jobCard).join(''):'<div class="empty">'+ic('layers')+'<h2>'+(feed.feed?'No jobs':'Loading jobs…')+'</h2>'+(feed.error?'<p>'+E(feed.error)+'</p>':'')+'</div>')+'</div>'
+ (list.length?list.map((j,i)=>jobCard(j,i===0)).join(''):'<div class="empty">'+ic('layers')+'<h2>'+(feed.feed?'No jobs':'Loading jobs…')+'</h2>'+(feed.error?'<p>'+E(feed.error)+'</p>':'')+'</div>')+'</div>'
 }
 function updateTree(){}
 function watched(){
@@ -511,10 +516,13 @@ function mapDiagram(src){
  const nodes={},edges=[]
  for(const l of src.slice(1)){
   const pair=l.split(' --> ').map(s=>{
-   const [,key,label]=s.match(/^(\w+)(?:\[(.+)\])?$/)
+   const m=s.match(/^(\w+)(?:\[(.+)\])?$/)
+   if(!m)return null
+   const key=m[1],label=m[2]||m[1]
    nodes[key]??={key,label,level:0}
    return nodes[key]
   })
+  if(!pair[0]||!pair[1])continue
   pair[1].level=Math.max(pair[0].level+1,pair[1].level)
   edges.push(pair)
  }
@@ -609,6 +617,7 @@ function profilePage(){
  const desc=d.description??b.description??''
  return '<header class="header chat">'+btn('goto:settings',ic('left'),'','Back')+avatarFor(b.name,botOnline(b))+row('<strong>'+E(b.display_name)+'</strong>','Profile')+'</header><div class="scroll">'+
  title('Display name')+rows('<label class="item"><span class="grow">Name</span><input id="pfName" maxlength="64" value="'+E(name)+'" aria-label="Display name"></label>')+
+ title('Title')+rows('<label class="item"><span class="grow">Bot title</span><input id="pfTitle" maxlength="64" value="'+E(d.title??b.title??'')+'" aria-label="Bot title"></label>')+
  title('Description')+rows('<label class="item" style="align-items:flex-start"><textarea id="pfDesc" rows="4" maxlength="500" aria-label="Description" style="width:100%;background:transparent;border:0;color:inherit;font:inherit">'+E(desc)+'</textarea></label>')+
  title('Avatar')+rows(btn('pfpick','Choose picture','item')+btn('pfclear','Use built-in face','item'))+
  '<p class="footnote">Saved through OMH profile settings on NUC 1. A backup is kept before each save. SOUL.md is not changed. Model stays DeepSeek V4.1 Flash 1214.</p>'+
@@ -737,14 +746,16 @@ function act(action,el){
    break
   case 'resetLink':state.reconnected=false;save();dismiss();toast('Slave 3 is offline in the demo');break
   case 'history':showHistory=!showHistory;render();break
-  case 'pfpick':{const input=$('#upload');input.value='';input.accept='image/*';input.dataset.profile='1';input.click();break}
+  case 'pfpick':{window.__pf=id;const input=$('#upload');input.value='';input.accept='image/*';input.dataset.profile='1';input.click();break}
   case 'pfclear':profileDraft[id]={...(profileDraft[id]||{}),avatar:null};toast('Built-in face selected. Save to apply.');break
   case 'pfsave':{
    const b=L.bots().find(x=>x.name===id)
    const name=$('#pfName')?.value.trim()||''
    const desc=$('#pfDesc')?.value??''
+   const title=$('#pfTitle')?.value.trim()??''
+   if(!name){toast('Display name cannot be empty.');break}
    const d=profileDraft[id]||{}
-   void L.saveProfile(id,{name,description:desc,avatar:d.avatar}).then(msg=>{toast(msg);delete profileDraft[id];void L.store.actions.reloadBots()}).catch(e=>toast(String(e&&e.message||e)))
+   void L.saveProfile(id,{name,description:desc,title,avatar:d.avatar}).then(msg=>{toast(msg);delete profileDraft[id];void L.store.actions.reloadBots()}).catch(e=>toast(String(e&&e.message||e)))
    break
   }
   case 'restore':state.resolved=state.resolved.filter(k=>k!==v);save();render();break
