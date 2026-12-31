@@ -412,6 +412,22 @@ class CombinedFleetReader(FleetReader):
         raise ValueError("Unknown gateway view.")
 
 
+def _local_gateway_status():
+    """Read and verify this computer's gateway without changing it."""
+    try:
+        from omh.tui import bot_board as board
+        base = os.environ.get("HERMES_HOME")
+        home = Path(base) if base else Path(os.environ.get("LOCALAPPDATA", "")) / "OMH-Stock-702" / "hermes-home"
+        if home.parent.name == "profiles":
+            home = home.parent.parent
+        gateway = board.read_gateway(home)
+        if gateway.live and gateway.state == "running":
+            return gateway.pid
+    except Exception:
+        pass
+    return None
+
+
 def fleet_graph_bots(bots):
     """Gateway map: SCAR desktop -> Retarded Hermes -> Slave 2, Slave 3, Slave 4.
     The built-in map has three columns. The first lane connects SCAR to
@@ -435,10 +451,11 @@ def fleet_graph_bots(bots):
     if not brain.get("model"):
         brain["model"], brain["provider"] = local_model, local_provider
 
+    _scar_pid = _local_gateway_status()
     desktop = {
         "name": "scar", "display": "SCAR · personal desktop", "host": "SCAR",
         "state": "online", "model": local_model, "provider": local_provider, "version": "Fresh 7.0.2",
-        "pid": None, "agents": 1, "omh": True, "files": [],
+        "pid": _scar_pid, "agents": 1, "omh": True, "files": [],
         "platforms": [],
     }
     # The renderer uses the host's name as the root label and requires each root
