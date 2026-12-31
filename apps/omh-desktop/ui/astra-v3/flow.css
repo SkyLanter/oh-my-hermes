@@ -1,0 +1,41 @@
+.sky{background:radial-gradient(ellipse at 14% 18%,#38102e,transparent 53%),radial-gradient(ellipse at 90% 88%,#2c0d2b,transparent 43%),#0d0716;--bank:url(assets/cloud1.webp)}
+.sky[data-sky=iris]{--bank:url(assets/cloud2.webp);background:radial-gradient(ellipse at 50% 100%,#281538,transparent 67%),#09091c}
+.sky .nebula,.sky .light{inset:-14%;background:var(--bank) center/100% 100%;opacity:.79;animation:tide 14s ease-in-out -5s infinite alternate}
+.sky .light{background-image:url(assets/cloud3.webp);animation:curl 11s ease-in-out -3s infinite alternate;opacity:.67}
+.sky[data-sky=iris] .light{opacity:.41}
+@keyframes tide{from{transform:translate3d(-7%,4%,0) rotate(-4deg)}to{transform:translate3d(7%,-4%,0) rotate(4deg) scale(1.08)}}
+@keyframes curl{from{transform:translate3d(8%,-2%,0) scale(1.08) rotate(4deg)}to{transform:translate3d(-7%,5%,0) rotate(-6deg)}}
+.sky #dust{animation:dustDepth 15s ease-in-out infinite alternate}
+@keyframes dustDepth{to{scale:1.05;translate:8px -7px}}
+.sky:before{animation-duration:2.9s;inset:-40px}
+.sky:after{width:112px;height:1px;inset:8% auto auto 85%;background:linear-gradient(90deg,#fff, #ffc1df88 16%,transparent);box-shadow:-8px 0 8px #ffa4e6;animation:meteor 31s linear -26s infinite;opacity:0}
+@keyframes meteor{0%,95%,100%{opacity:0}95%{transform:rotate(-26deg)}96%{opacity:.9}100%{transform:translate(-39vw,19vw) rotate(-26deg)}}
+#skySwitch{padding:0 12px;height:34px;gap:8px;font-size:12px;color:#f9e2f1;display:flex;align-items:center;cursor:pointer}
+#skySwitch:before{content:"";background:linear-gradient(140deg,#ffafcc,#b22e72 54%,#3b1537);border-radius:50%;width:13px;height:13px;box-shadow:0 0 9px #ff68ad55}
+.universe:has([data-sky=iris]) #skySwitch:before{background:linear-gradient(140deg,#eefaff,#9472ff,#24153f)}
+.wire .base{stroke:#130b1d;stroke-width:5;opacity:.7}
+.wire .core{stroke:#ab88a6;stroke-width:1.3}
+.wire .bloom,.wire .glint{display:none}
+.wire.broken .base{display:none}
+.wire.broken .core{stroke-dasharray:3 7}
+.sending .bloom{display:block;stroke-width:calc(6px + var(--weight)*1px);opacity:.16}
+.sending .core{stroke:var(--wire);stroke-width:var(--weight);filter:drop-shadow(0 0 3px var(--wire))}
+.sending .glint{display:block;stroke:#fff;stroke-width:1.1;stroke-dasharray:3 11;opacity:.68}
+.sending:not(.still) .glint{animation:current 1.6s linear infinite}
+.sending.wire-merge .glint,.sending.wire-review .glint{stroke-dasharray:10 4 2 4;animation-duration:2s}
+.sending.wire-lead .glint{stroke-dasharray:24 32}
+.sending.wire-pack .glint{stroke-dasharray:1 6}
+@keyframes current{to{stroke-dashoffset:-280}}
+#signals{z-index:auto}
+#signals .pulse{width:13px;height:var(--size);background:linear-gradient(90deg,transparent,var(--wire),white);border:0;border-radius:90%;offset-rotate:auto;animation:trace 1.15s linear -.35s infinite;box-shadow:0 0 10px var(--wire)}
+#signals .pulse.long{width:42px;animation-duration:1.85s;animation-delay:-.62s}
+#signals .pulse:after{width:var(--size);height:var(--size);top:0}
+#signals .wire-merge{animation-delay:-1.18s!important}
+.k-pack.tracing{box-shadow:0 0 18px #ff60c438;border-color:#f297da}
+.k-pack.tracing:before,.k-pack.tracing:after{border-radius:40px}
+.k-dot .i-dot{color:#fff3fa;width:21px;height:21px}
+@media(prefers-reduced-motion:reduce){#signals .pulse{display:none!important}.sky:after{display:none}}
+@media(max-width:850px){#skySwitch{font-size:0;gap:0}}
+.wire .core{pointer-events:stroke;cursor:help}
+#skySwitch{pointer-events:auto}
+#skySwitch:hover{border-color:var(--pink)}
