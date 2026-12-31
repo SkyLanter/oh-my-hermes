@@ -167,6 +167,10 @@ def _visible_session(columns):
     return clause
 
 
+_LOCAL_CONVERSATIONS = ("local", "cli", "desktop", "tui", "gui", "oneshot", "tool", "subagent",
+                        "kanban", "acp", "omher", "bot_room", "api_server")
+
+
 def _sessions(db, profile, ids=None):
     columns = stores._columns(db, "sessions")
     fields = ["s.id", "s.source"]
@@ -174,7 +178,7 @@ def _sessions(db, profile, ids=None):
                        ("display_name", 128), ("model", 192), ("chat_id", 257),
                        ("chat_type", 32), ("thread_id", 257), ("created_source", 64)):
         fields.append(f"substr(s.{name},1,{size}) AS {name}" if name in columns else f"NULL AS {name}")
-    sources = (*_PLATFORMS, "gateway")
+    sources = (*_PLATFORMS, "gateway", *_LOCAL_CONVERSATIONS)
     where = f"s.source IN ({','.join('?' for _ in sources)})"
     params = list(sources)
     if "created_source" in columns:
@@ -198,6 +202,21 @@ def _sessions(db, profile, ids=None):
             if not row["session_key"] or row["session_key"] == route_key:
                 origin = {**saved, **origin}
         platform = row["created_source"] or row["source"]
+        # Preserve ordinary local conversations, which this archive previously omitted.
+        local_original = platform not in _PLATFORMS and platform != "gateway"
+        if local_original:
+            if row["source"] in _LOCAL_CONVERSATIONS:
+                platform = row["source"]
+            elif row["source"] in _PLATFORMS:
+                platform = row["source"]
+            else:
+                continue
+            origin = dict(origin)
+            origin.pop("platform", None)
+            origin.pop("prospective_thread_id", None)
+            identity = ("session", row["id"])
+            yield _key(profile, platform, (None, "", identity)), platform, row, {}
+            continue
         if platform == "gateway":
             platform = origin.get("platform")
         if (platform not in _PLATFORMS or row["source"] not in (platform, "gateway", "local", "cli", "desktop", "tui")
