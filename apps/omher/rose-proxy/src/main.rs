@@ -1,0 +1,567 @@
+// Test-only front for the omher phone redesign. Serves the test phone build, forwards everything else
+// (page, relay, bridge) to the live phone server on 127.0.0.1:8797, and adds read-only fleet and profile routes.
+// The live server and its files are never modified.
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::env;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+struct Cfg {
+    listen: String,
+    upstream: String,
+    dist: PathBuf,
+    live_origin: String,
+    reader_token: String,
+    hermes_home: PathBuf,
+    backup_dir: PathBuf,
+    hermes_exe: String,
+}
+
+fn main() {
+    let arg = |k: &str, d: &str| env::var(k).unwrap_or_else(|_| d.to_string());
+    let local = env::var("LOCALAPPDATA").unwrap_or_default();
+    let cfg = Arc::new(Cfg {
+        listen: arg("ROSE_LISTEN", "127.0.0.1:8799"),
+        upstream: arg("ROSE_UPSTREAM", "127.0.0.1:8797"),
+        dist: PathBuf::from(arg("ROSE_DIST", ".")),
+        live_origin: arg("ROSE_LIVE_ORIGIN", "http://100.87.220.115:8798"),
+        reader_token: fs::read_to_string(Path::new(&local).join("OMH-Fleet-Reader").join("token.txt")).map(|s| s.trim().to_string()).unwrap_or_default(),
+        hermes_home: PathBuf::from(arg("ROSE_HERMES_HOME", &Path::new(&local).join("OMH-Stock-702").join("hermes-home").to_string_lossy())),
+        backup_dir: PathBuf::from(arg("ROSE_BACKUP", &Path::new(&local).join("OMH-Stock-702").join("backups").join("omher-rose-profiles").to_string_lossy())),
+        hermes_exe: arg("ROSE_HERMES", r"C:\hermes\payload\bin\hermes.exe"),
+    });
+    let listener = TcpListener::bind(&cfg.listen).expect("bind");
+    eprintln!("rose proxy listening on {} -> {}", cfg.listen, cfg.upstream);
+    for s in listener.incoming().flatten() {
+        let cfg = cfg.clone();
+        thread::spawn(move || {
+            let _ = handle(s, cfg);
+        });
+    }
+}
+
+fn read_head(s: &mut TcpStream) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 8192];
+    loop {
+        let n = s.read(&mut tmp)?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(i) = find(&buf, b"\r\n\r\n") {
+            let rest = buf.split_off(i + 4);
+            return Ok((buf, rest));
+        }
+        if buf.len() > 1 << 20 {
+            break;
+        }
+    }
+    Ok((buf, Vec::new()))
+}
+
+fn find(h: &[u8], n: &[u8]) -> Option<usize> {
+    h.windows(n.len()).position(|w| w == n)
+}
+
+fn headers(head: &[u8]) -> (String, String, HashMap<String, String>) {
+    let text = String::from_utf8_lossy(head);
+    let mut lines = text.split("\r\n");
+    let first = lines.next().unwrap_or("");
+    let mut p = first.split(' ');
+    let method = p.next().unwrap_or("").to_string();
+    let path = p.next().unwrap_or("/").to_string();
+    let mut h = HashMap::new();
+    for l in lines {
+        if let Some((k, v)) = l.split_once(':') {
+            h.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+    (method, path, h)
+}
+
+fn respond(s: &mut TcpStream, status: u16, ctype: &str, body: &[u8]) -> std::io::Result<()> {
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        _ => "Error",
+    };
+    let head = format!("HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", status, reason, ctype, body.len());
+    s.write_all(head.as_bytes())?;
+    s.write_all(body)?;
+    Ok(())
+}
+
+fn mime(p: &Path) -> &'static str {
+    match p.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "woff2" => "font/woff2",
+        "json" => "application/json",
+        "html" => "text/html; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+fn handle(mut c: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
+    c.set_read_timeout(Some(Duration::from_secs(60)))?;
+    let (head, rest) = read_head(&mut c)?;
+    if head.is_empty() {
+        return Ok(());
+    }
+    let (method, path, h) = headers(&head);
+    let upgrade = h.get("upgrade").map(|v| v.eq_ignore_ascii_case("websocket")).unwrap_or(false);
+    let pure = path.split('?').next().unwrap_or("").to_string();
+
+    if !upgrade && pure.starts_with("/rose/") {
+        return rose_route(&mut c, &method, &path, &h, rest, &cfg);
+    }
+    if !upgrade && method == "GET" && pure.starts_with("/assets/") {
+        let rel = pure.trim_start_matches('/');
+        if !rel.contains("..") {
+            let f = cfg.dist.join(rel);
+            if f.is_file() {
+                let body = fs::read(&f)?;
+                return respond(&mut c, 200, mime(&f), &body);
+            }
+        }
+    }
+
+    // forward to the live phone server
+    let host = h.get("host").cloned().unwrap_or_default();
+    let origin = h.get("origin").cloned();
+    let text = String::from_utf8_lossy(&head).to_string();
+    let mut out = String::new();
+    for (i, line) in text.trim_end_matches("\r\n\r\n").split("\r\n").enumerate() {
+        if i > 0 {
+            let k = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+            if k == "origin" {
+                out.push_str(&format!("Origin: {}\r\n", cfg.live_origin));
+                continue;
+            }
+            if k == "accept-encoding" && !upgrade {
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push_str("\r\n");
+    }
+    out.push_str("\r\n");
+    let mut up = TcpStream::connect(&cfg.upstream)?;
+    up.write_all(out.as_bytes())?;
+    up.write_all(&rest)?;
+
+    if upgrade {
+        let mut c2 = c.try_clone()?;
+        let mut up2 = up.try_clone()?;
+        let t = thread::spawn(move || {
+            let _ = std::io::copy(&mut c2, &mut up2);
+            let _ = up2.shutdown(std::net::Shutdown::Write);
+        });
+        let _ = std::io::copy(&mut up, &mut c);
+        let _ = c.shutdown(std::net::Shutdown::Write);
+        let _ = t.join();
+        return Ok(());
+    }
+
+    let mut resp = Vec::new();
+    up.read_to_end(&mut resp)?;
+    let is_html = find(&resp, b"\r\n\r\n").map(|i| String::from_utf8_lossy(&resp[..i]).to_ascii_lowercase().contains("text/html")).unwrap_or(false);
+    if is_html && method == "GET" {
+        if let Some(i) = find(&resp, b"\r\n\r\n") {
+            let head_txt = String::from_utf8_lossy(&resp[..i]).to_string();
+            let mut body = resp[i + 4..].to_vec();
+            let chunked = head_txt.to_ascii_lowercase().contains("transfer-encoding: chunked");
+            if chunked {
+                body = dechunk(&body);
+            }
+            let mut html = String::from_utf8_lossy(&body).to_string();
+            html = swap_assets(&html, &cfg.dist);
+            let ws_from = cfg.live_origin.replacen("http", "ws", 1);
+            let ws_to = format!("ws://{}", host);
+            html = html.replace(&ws_from, &ws_to);
+            let http_to = format!("http://{}", host);
+            html = html.replace(&cfg.live_origin, &http_to);
+            let mut new_head = String::new();
+            for line in head_txt.split("\r\n") {
+                let k = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+                if k == "content-length" || k == "transfer-encoding" {
+                    continue;
+                }
+                new_head.push_str(line);
+                new_head.push_str("\r\n");
+            }
+            new_head.push_str(&format!("Content-Length: {}\r\n\r\n", html.len()));
+            c.write_all(new_head.as_bytes())?;
+            c.write_all(html.as_bytes())?;
+            let _ = origin;
+            return Ok(());
+        }
+    }
+    c.write_all(&resp)?;
+    Ok(())
+}
+
+fn dechunk(b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let Some(j) = find(&b[i..], b"\r\n") else { break };
+        let size = usize::from_str_radix(String::from_utf8_lossy(&b[i..i + j]).trim().split(';').next().unwrap_or("0"), 16).unwrap_or(0);
+        i += j + 2;
+        if size == 0 {
+            break;
+        }
+        out.extend_from_slice(&b[i..(i + size).min(b.len())]);
+        i += size + 2;
+    }
+    out
+}
+
+/// Replace the live page's phone script and stylesheet with the test build's.
+fn swap_assets(html: &str, dist: &Path) -> String {
+    let mut js = None;
+    let mut css = None;
+    if let Ok(rd) = fs::read_dir(dist.join("assets")) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.starts_with("phone-") && n.ends_with(".js") {
+                js = Some(n.clone());
+            }
+            if n.starts_with("phone-") && n.ends_with(".css") {
+                css = Some(n);
+            }
+        }
+    }
+    let mut out = html.to_string();
+    if let Some(js) = js {
+        out = replace_attr(&out, "src=\"/assets/phone-", ".js\"", &format!("src=\"/assets/{}\"", js));
+    }
+    if let Some(css) = css {
+        out = replace_attr(&out, "href=\"/assets/phone-", ".css\"", &format!("href=\"/assets/{}\"", css));
+    }
+    out
+}
+
+fn replace_attr(html: &str, start: &str, end: &str, with: &str) -> String {
+    if let Some(i) = html.find(start) {
+        if let Some(j) = html[i + start.len()..].find(end) {
+            let stop = i + start.len() + j + end.len();
+            return format!("{}{}{}", &html[..i], with, &html[stop..]);
+        }
+    }
+    html.to_string()
+}
+
+fn http_get(host: &str, path: &str, token: &str) -> Option<Value> {
+    let mut s = TcpStream::connect(host).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(15))).ok()?;
+    let req = format!("GET {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n", path, host, token);
+    s.write_all(req.as_bytes()).ok()?;
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).ok()?;
+    let i = find(&buf, b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(&buf[..i]).to_string();
+    if !head.starts_with("HTTP/1.1 200") {
+        return None;
+    }
+    let mut body = buf[i + 4..].to_vec();
+    if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+        body = dechunk(&body);
+    }
+    serde_json::from_slice(&body).ok()
+}
+
+const MACHINES: [(&str, &str, &str); 4] = [
+    ("nuc1", "Retarded Hermes", "100.87.220.115:19130"),
+    ("nuc2", "Slave 2", "100.80.45.57:19130"),
+    ("nuc3", "Slave 3", "100.89.53.37:19130"),
+    ("nuc4", "Slave 4", "100.79.172.73:19130"),
+];
+
+fn fleet(cfg: &Cfg) -> Value {
+    let mut machines = Vec::new();
+    for (id, name, addr) in MACHINES {
+        let snap = http_get(addr, "/v1/snapshot", &cfg.reader_token);
+        match snap {
+            Some(s) => {
+                let mut sessions: Vec<Value> = Vec::new();
+                let mut seen = std::collections::HashSet::new();
+                for key in ["sessions", "fresh_sessions", "live_sessions"] {
+                    if let Some(arr) = s.get(key).and_then(|v| v.as_array()) {
+                        for x in arr {
+                            let sid = x.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            if sid.is_empty() || !seen.insert(sid) {
+                                continue;
+                            }
+                            sessions.push(json!({
+                                "id": x.get("id"), "source": x.get("source"), "title": x.get("title"),
+                                "preview": x.get("preview"), "updated": x.get("updated"), "started_at": x.get("started_at"),
+                                "children": x.get("children"), "messages": x.get("messages"),
+                            }));
+                        }
+                    }
+                }
+                let mut tasks = Vec::new();
+                if let Some(boards) = s.get("boards").and_then(|v| v.as_array()) {
+                    for b in boards {
+                        let bn = b.get("name").cloned().unwrap_or(Value::Null);
+                        if let Some(ts) = b.get("tasks").and_then(|v| v.as_array()) {
+                            for t in ts {
+                                tasks.push(json!({
+                                    "id": t.get("id"), "board": bn, "title": t.get("title"), "status": t.get("status"),
+                                    "assignee": t.get("assignee"), "created_at": t.get("created_at"),
+                                }));
+                            }
+                        }
+                    }
+                }
+                let gw = s.get("gateway").cloned().unwrap_or(json!({}));
+                machines.push(json!({
+                    "id": id, "name": s.get("name").and_then(|v| v.as_str()).unwrap_or(name), "online": true,
+                    "gateway": gw.get("state"), "active_agents": gw.get("active_agents"),
+                    "sessions": sessions, "tasks": tasks,
+                    "subagents": s.get("subagents"), "delegations": s.get("delegations"),
+                }));
+            }
+            None => machines.push(json!({"id": id, "name": name, "online": false, "sessions": [], "tasks": []})),
+        }
+    }
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    json!({"at": at, "machines": machines})
+}
+
+fn query(path: &str) -> HashMap<String, String> {
+    let mut m = HashMap::new();
+    if let Some((_, q)) = path.split_once('?') {
+        for kv in q.split('&') {
+            if let Some((k, v)) = kv.split_once('=') {
+                m.insert(k.to_string(), url_decode(v));
+            }
+        }
+    }
+    m
+}
+
+fn url_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(if b[i] == b'+' { b' ' } else { b[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn profile_dir(cfg: &Cfg, bot: &str) -> Option<PathBuf> {
+    let bot = bot.split(':').next_back().unwrap_or(bot);
+    if bot.is_empty() || !bot.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') {
+        return None;
+    }
+    let d = if bot == "default" { cfg.hermes_home.clone() } else { cfg.hermes_home.join("profiles").join(bot) };
+    if d.is_dir() { Some(d) } else { None }
+}
+
+fn stamp() -> String {
+    let d = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    d.to_string()
+}
+
+fn backup(cfg: &Cfg, dir: &Path, bot: &str) -> std::io::Result<PathBuf> {
+    let b = cfg.backup_dir.join(format!("{}-{}", bot.replace(':', "_"), stamp()));
+    fs::create_dir_all(&b)?;
+    let p = dir.join("profile.yaml");
+    if p.is_file() {
+        fs::copy(&p, b.join("profile.yaml"))?;
+    }
+    let assets = dir.join("assets");
+    if assets.is_dir() {
+        fs::create_dir_all(b.join("assets"))?;
+        for e in fs::read_dir(&assets)?.flatten() {
+            if e.path().is_file() {
+                fs::copy(e.path(), b.join("assets").join(e.file_name()))?;
+            }
+        }
+    }
+    Ok(b)
+}
+
+fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut buf = 0u32;
+    let mut bits = 0;
+    for c in s.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' | b'\n' | b'\r' => continue,
+            _ => return None,
+        } as u32;
+        buf = (buf << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn rose_route(c: &mut TcpStream, method: &str, path: &str, h: &HashMap<String, String>, mut rest: Vec<u8>, cfg: &Cfg) -> std::io::Result<()> {
+    let pure = path.split('?').next().unwrap_or("");
+    match (method, pure) {
+        ("GET", "/rose/fleet") => {
+            let v = fleet(cfg);
+            respond(c, 200, "application/json", v.to_string().as_bytes())
+        }
+        ("GET", "/rose/session") => {
+            let q = query(path);
+            let m = q.get("machine").cloned().unwrap_or_default();
+            let sid = q.get("id").cloned().unwrap_or_default();
+            let Some((_, _, addr)) = MACHINES.iter().find(|(id, _, _)| *id == m) else {
+                return respond(c, 404, "application/json", br#"{"error":"unknown machine"}"#);
+            };
+            if sid.is_empty() || !sid.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_') {
+                return respond(c, 400, "application/json", br#"{"error":"bad session"}"#);
+            }
+            match http_get(addr, &format!("/v1/session/{}", sid), &cfg.reader_token) {
+                Some(v) => respond(c, 200, "application/json", v.to_string().as_bytes()),
+                None => respond(c, 404, "application/json", br#"{"error":"session unavailable"}"#),
+            }
+        }
+        ("GET", "/rose/profile") => {
+            let q = query(path);
+            let bot = q.get("bot").cloned().unwrap_or_default();
+            let Some(dir) = profile_dir(cfg, &bot) else {
+                return respond(c, 404, "application/json", br#"{"error":"unknown profile"}"#);
+            };
+            let meta = fs::read_to_string(dir.join("profile.yaml")).unwrap_or_default();
+            respond(c, 200, "application/json", json!({"bot": bot, "profile_yaml": meta}).to_string().as_bytes())
+        }
+        ("POST", "/rose/profile") => {
+            // Only same-origin posts from the test page.
+            if let Some(o) = h.get("origin") {
+                let host = h.get("host").cloned().unwrap_or_default();
+                if *o != format!("http://{}", host) {
+                    return respond(c, 403, "application/json", br#"{"error":"origin"}"#);
+                }
+            }
+            let len: usize = h.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+            if len > 4_000_000 {
+                return respond(c, 400, "application/json", br#"{"error":"too large"}"#);
+            }
+            while rest.len() < len {
+                let mut tmp = vec![0u8; 65536];
+                let n = c.read(&mut tmp)?;
+                if n == 0 {
+                    break;
+                }
+                rest.extend_from_slice(&tmp[..n]);
+            }
+            let body: Value = serde_json::from_slice(&rest[..len.min(rest.len())]).unwrap_or(Value::Null);
+            let bot = body.get("bot").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if bot.contains(':') {
+                return respond(c, 400, "application/json", br#"{"error":"Profiles of bots on another machine are edited on that machine."}"#);
+            }
+            let Some(dir) = profile_dir(cfg, &bot) else {
+                return respond(c, 404, "application/json", br#"{"error":"unknown profile"}"#);
+            };
+            let backup_path = match backup(cfg, &dir, &bot) {
+                Ok(p) => p,
+                Err(e) => return respond(c, 500, "application/json", json!({"error": format!("backup failed: {}", e)}).to_string().as_bytes()),
+            };
+            let mut applied = Vec::new();
+            if let Some(name) = body.get("name").and_then(|v| v.as_str()) {
+                let name = name.trim();
+                if name.len() > 64 || name.contains('\n') {
+                    return respond(c, 400, "application/json", br#"{"error":"Display name must be one line, at most 64 characters."}"#);
+                }
+                // Hermes' own presentation-only display name writer (profile.yaml display_name).
+                let code = format!("import sys; from hermes_cli.profiles import set_profile_display_name; set_profile_display_name(sys.argv[1], sys.argv[2])");
+                let py = Path::new(&cfg.hermes_exe).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+                let _ = py;
+                let python = r"C:\hermes\payload\hermes-agent\venv\Scripts\python.exe";
+                let python = if Path::new(python).is_file() { python.to_string() } else { env::var("LOCALAPPDATA").map(|l| format!(r"{}\OMH-Stock-702\venv\Scripts\python.exe", l)).unwrap_or_default() };
+                let st = Command::new(&python).args(["-c", &code, &bot, name]).env("HERMES_HOME", &cfg.hermes_home).output();
+                match st {
+                    Ok(o) if o.status.success() => applied.push("name"),
+                    Ok(o) => return respond(c, 500, "application/json", json!({"error": format!("name not saved: {}", String::from_utf8_lossy(&o.stderr).chars().take(200).collect::<String>())}).to_string().as_bytes()),
+                    Err(e) => return respond(c, 500, "application/json", json!({"error": format!("name not saved: {}", e)}).to_string().as_bytes()),
+                }
+            }
+            if let Some(desc) = body.get("description").and_then(|v| v.as_str()) {
+                let desc = desc.trim();
+                if desc.len() > 500 {
+                    return respond(c, 400, "application/json", br#"{"error":"Description is at most 500 characters."}"#);
+                }
+                let st = Command::new(&cfg.hermes_exe).args(["profile", "describe", &bot, "--text", desc]).env("HERMES_HOME", &cfg.hermes_home).output();
+                match st {
+                    Ok(o) if o.status.success() => applied.push("description"),
+                    Ok(o) => return respond(c, 500, "application/json", json!({"error": format!("description not saved: {}", String::from_utf8_lossy(&o.stderr).chars().take(200).collect::<String>())}).to_string().as_bytes()),
+                    Err(e) => return respond(c, 500, "application/json", json!({"error": format!("description not saved: {}", e)}).to_string().as_bytes()),
+                }
+            }
+            if let Some(av) = body.get("avatar") {
+                if av.is_null() {
+                    for ext in ["png", "jpg", "webp"] {
+                        let p = dir.join("assets").join(format!("avatar.{}", ext));
+                        if p.is_file() {
+                            let _ = fs::rename(&p, backup_path.join(format!("avatar.{}.removed", ext)));
+                        }
+                    }
+                    applied.push("avatar");
+                } else if let Some(data) = av.as_str() {
+                    let Some((meta, b64)) = data.split_once(',') else {
+                        return respond(c, 400, "application/json", br#"{"error":"bad picture"}"#);
+                    };
+                    let ext = if meta.contains("png") { "png" } else if meta.contains("webp") { "webp" } else if meta.contains("jpeg") || meta.contains("jpg") { "jpg" } else { "" };
+                    if ext.is_empty() {
+                        return respond(c, 400, "application/json", br#"{"error":"Picture must be PNG, JPEG or WebP."}"#);
+                    }
+                    let Some(bytes) = b64_decode(b64) else {
+                        return respond(c, 400, "application/json", br#"{"error":"bad picture"}"#);
+                    };
+                    if bytes.len() > 2_000_000 {
+                        return respond(c, 400, "application/json", br#"{"error":"Picture is larger than 2 MB."}"#);
+                    }
+                    let assets = dir.join("assets");
+                    fs::create_dir_all(&assets)?;
+                    for e in ["png", "jpg", "webp"] {
+                        let p = assets.join(format!("avatar.{}", e));
+                        if e != ext && p.is_file() {
+                            let _ = fs::rename(&p, backup_path.join(format!("avatar.{}.replaced", e)));
+                        }
+                    }
+                    fs::write(assets.join(format!("avatar.{}", ext)), bytes)?;
+                    applied.push("avatar");
+                }
+            }
+            respond(c, 200, "application/json", json!({"ok": true, "applied": applied, "backup": backup_path.to_string_lossy()}).to_string().as_bytes())
+        }
+        _ => respond(c, 404, "application/json", br#"{"error":"not found"}"#),
+    }
+}
