@@ -21,3 +21,23 @@ it("keeps a saved session distinct from an ordinary thread", () => {
   tap("thread:main", { go, id: "h" });
   expect(go.mock.calls).toEqual([["watch/fleet:nuc1:record-9", true], ["chat/h/main", true]]);
 });
+
+it("expands the selected lead only and collapses it without losing its row", () => {
+  const state = { expanded: {} };
+  const scrollIntoView = vi.fn();
+  const find = vi.fn(() => ({ scrollIntoView }));
+  const view = { state, save: vi.fn(), render: vi.fn(), $: find, CSS: { escape: String } };
+  const list = source.slice(source.indexOf("function children("), source.indexOf("function twist("));
+  const rows = (machine: string): string => runInNewContext(list +
+    "\nchildren({id:'order-7'},{id:machine},{total:5})", {
+    machine, state, agentRow: () => "*", btn: (value: string) => value, ic: () => "",
+  });
+  const button = rows("nuc3").slice(3);
+  tap(button, view);
+  expect(rows("nuc3")).toMatch(/^\*{5}all:/);
+  expect(rows("nuc2")).toMatch(/^\*{3}all:/);
+  tap(button, view);
+  expect(rows("nuc3")).toMatch(/^\*{3}all:/);
+  expect(find).toHaveBeenCalledWith('[data-kids="order-7-nuc3"]');
+  expect(scrollIntoView).toHaveBeenCalledOnce();
+});
