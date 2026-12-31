@@ -750,7 +750,11 @@ function act(action,el){
   case 'latest':toEnd();break
   case 'inspect':show('brief');break
   case 'log':go('chat/h/main?sheet=work',true);break
-  case 'failure':$('#step3').open=true;$('#step3').scrollIntoView({block:'center'});break
+  case 'failure':{
+   const step=dlg.querySelector('details[data-fail="true"]')
+   if(step){step.open=true;step.scrollIntoView({block:'center'})}
+   break
+  }
   case 'draft':draft('How can we restore the missing collection script on NUC 1?');break
   case 'relay':{const h=L.hermes();draft('Can you check the connection to '+L.name(id)+'?');break}
   case 'send':send();break
