@@ -301,7 +301,28 @@ class FleetReader:
             nxt = data.get("before")
             return {"before": nxt if isinstance(nxt, str) and nxt else None, "messages": messages[-80:]}
         if method == "gateway.usage":
-            return {"rows": [], "issues": 0}
+            data = self._get("/v1/usage")
+            rows = []
+            for r in data.get("rows") or []:
+                if not isinstance(r, dict):
+                    continue
+                rows.append({
+                    "profile": self.alias,
+                    "model": _s(r.get("model"), 256) or "unknown",
+                    "provider": _s(r.get("provider"), 256),
+                    "calls": int(_n(r.get("calls")) or 0),
+                    "input": int(_n(r.get("input")) or 0),
+                    "output": int(_n(r.get("output")) or 0),
+                    "cacheRead": int(_n(r.get("cacheRead")) or 0),
+                    "cacheWrite": int(_n(r.get("cacheWrite")) or 0),
+                    "reasoning": int(_n(r.get("reasoning")) or 0),
+                    "actual": _n(r.get("actual")),
+                    "estimated": _n(r.get("estimated")),
+                    "first": _n(r.get("first")),
+                    "last": _n(r.get("last")),
+                })
+            issues = data.get("issues") if isinstance(data.get("issues"), int) and data.get("issues") >= 0 else 0
+            return {"rows": rows, "issues": issues}
         if method == "gateway.document":
             raise LookupError()
         raise ValueError("Unknown gateway view.")
@@ -337,6 +358,14 @@ class CombinedFleetReader(FleetReader):
             reader = self._member(alias)
             snap = project("gateway.snapshot", reader.snapshot())
             return alias, snap, None
+        except (OSError, LookupError, ValueError, KeyError, TypeError, AttributeError):
+            return alias, None, True
+
+    def _fetch_usage(self, alias):
+        try:
+            reader = self._member(alias)
+            data = reader._read("gateway.usage", {})
+            return alias, data, None
         except (OSError, LookupError, ValueError, KeyError, TypeError, AttributeError):
             return alias, None, True
 
@@ -408,7 +437,22 @@ class CombinedFleetReader(FleetReader):
                 return self._member(alias).read(method, params)
             raise LookupError()
         if method == "gateway.usage":
-            return {"rows": [], "issues": 0}
+            for alias in self.members:
+                try:
+                    self._member(alias)
+                except ValueError:
+                    pass
+            with ThreadPoolExecutor(max_workers=len(self.members)) as pool:
+                results = list(pool.map(self._fetch_usage, self.members))
+            rows, issues = _local_usage_rows()
+            for _alias, data, failed in results:
+                if failed:
+                    issues += 1
+                    continue
+                rows.extend(data.get("rows") or [])
+                issues += data.get("issues") or 0
+            rows.sort(key=lambda r: -(r.get("last") or 0))
+            return project("gateway.usage", {"rows": rows, "issues": issues})
         raise ValueError("Unknown gateway view.")
 
 
@@ -426,6 +470,133 @@ def _local_gateway_status():
     except Exception:
         pass
     return None
+
+
+_DEEPSEEK_V41_FLASH_MODELS = frozenset({
+    "deepseek-v4.1-flash-1214",
+    "deepseek/deepseek-v4.1-flash-1214",
+    "deepseek-flash",
+    "deepseek/deepseek-flash",
+})
+
+# Published 2027 Chinese holidays (China time):
+# https://www.gov.cn/zhengce/content/202611/content_7085101.htm
+_DEEPSEEK_CHINA_HOLIDAYS = (
+    ("2027-01-01", "2027-01-03"), ("2027-02-05", "2027-02-13"),
+    ("2027-04-03", "2027-04-05"), ("2027-05-01", "2027-05-05"),
+    ("2027-06-09", "2027-06-09"), ("2027-09-15", "2027-09-15"),
+    ("2027-10-01", "2027-10-07"),
+)
+
+
+def _deepseek_is_peak(ts):
+    import math
+    from datetime import datetime, timedelta, timezone
+    d = datetime.fromtimestamp(math.floor(ts), timezone.utc)
+    china = (d + timedelta(hours=8)).date().isoformat()
+    holiday = any(a <= china <= b for a, b in _DEEPSEEK_CHINA_HOLIDAYS)
+    return d.weekday() < 5 and (1 <= d.hour < 4 or 6 <= d.hour < 10) and not holiday
+
+
+def _local_deepseek_estimates(home):
+    """Estimate local SCAR usage per session row, using the same rules as the Rust reader."""
+    import math
+    import sqlite3
+    from collections import defaultdict
+    from contextlib import closing
+    from gateway_profiles import _label
+
+    def valid(v):
+        return float(v) if type(v) in (int, float) and math.isfinite(v) and v >= 0 else None
+
+    estimates = defaultdict(float)
+    path = (Path(home) / "state.db").resolve()
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+        rows = db.execute(
+            "SELECT session_id, model, billing_provider, input_tokens, output_tokens, "
+            "cache_read_tokens, first_seen, last_seen FROM session_model_usage"
+        ).fetchall()
+        has_messages = {"session_id", "role", "timestamp"} <= {
+            r[1] for r in db.execute("PRAGMA table_info(messages)")
+        }
+        for session, model, provider, inp, out, cread, first, last in rows:
+            if not isinstance(model, str) or model.strip().lower() not in _DEEPSEEK_V41_FLASH_MODELS:
+                continue
+            inp, out, cread = (max(0, int(v or 0)) for v in (inp, out, cread))
+            if not (inp or out or cread):
+                continue
+            # Official off-peak USD/1M: input 0.15, cache hit 0.003, output 0.60.
+            # https://api-docs.deepseek.com/quick_start/pricing ; peak = 2x.
+            base = (inp * 0.15 + cread * 0.003 + out * 0.60) / 1_000_000.0
+            first, last = valid(first), valid(last)
+            if first is None:
+                first = last
+            if last is None:
+                last = first
+            fraction = 0.0
+            if first is not None:
+                start, end = min(first, last), max(first, last)
+                initial = _deepseek_is_peak(start)
+                mixed = initial != _deepseek_is_peak(end)
+                peak_time, t, steps = 0.0, start, 0
+                while t < end and steps < 24 * 366:
+                    nxt = min((math.floor(t / 3600) + 1) * 3600, end)
+                    peak = _deepseek_is_peak(t)
+                    if peak:
+                        peak_time += nxt - t
+                    if peak != initial:
+                        mixed = True
+                    t = nxt
+                    steps += 1
+                fraction = 1.0 if initial else 0.0
+                if mixed:
+                    times = []
+                    if has_messages:
+                        times = [r[0] for r in db.execute(
+                            "SELECT timestamp FROM messages WHERE session_id = ? AND role = 'assistant' "
+                            "AND timestamp >= ? AND timestamp <= ?", (session, start, end)
+                        ) if valid(r[0]) is not None]
+                    if times:
+                        fraction = sum(1 for v in times if _deepseek_is_peak(v)) / len(times)
+                    elif t > start:
+                        fraction = peak_time / (t - start)
+            if isinstance(provider, str) and provider.strip().lower() == "custom:routerplus":
+                # Boss specified that RouterPlus always charges the peak rate.
+                fraction = 1.0
+            estimates[(_label(model) or "unknown", _label(provider))] += base * (1.0 + fraction)
+    return estimates
+
+
+def _local_usage_rows():
+    """Read this computer's local Fresh OMH 7.0.2 model usage (main home + profile homes)."""
+    try:
+        from gateway_profiles import _usage_rows
+    except Exception:
+        return [], 0
+    fresh = Path(os.environ.get("LOCALAPPDATA", "")) / "OMH-Stock-702" / "hermes-home"
+    base_env = os.environ.get("HERMES_HOME")
+    base = fresh if (fresh / "state.db").is_file() else (Path(base_env) if base_env else fresh)
+    homes = [base]
+    profiles_dir = base / "profiles"
+    if profiles_dir.is_dir():
+        try:
+            homes.extend(sorted(p for p in profiles_dir.iterdir() if p.is_dir()))
+        except OSError:
+            pass
+    rows, issues = [], 0
+    for home in homes:
+        if not (home / "state.db").is_file():
+            continue
+        try:
+            estimates = _local_deepseek_estimates(home)
+            for row in _usage_rows(home, "scar"):
+                key = (row.get("model"), row.get("provider"))
+                if key in estimates:
+                    row["estimated"] = estimates[key]
+                rows.append(row)
+        except Exception:
+            issues += 1
+    return rows, issues
 
 
 def fleet_graph_bots(bots):
