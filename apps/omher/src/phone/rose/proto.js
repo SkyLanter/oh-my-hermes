@@ -325,6 +325,7 @@ function liveJobs(){
  for(const m of feed.machines){
   if(m.id==='nuc1')continue
   for(const t of m.tasks||[]){
+   if(['archived'].includes(t.status))continue
    const key=ridOf(t.title)||t.id
    const j=jobs.get(key)||{id:key,name:'',mode:'Done',leads:[],tasks:[],sessions:[]}
    j.tasks.push({...t,machine:m})
@@ -349,9 +350,9 @@ function liveJobs(){
   j.name=(named[0]||titles[0]||j.id).replace(/\[rid:[^\]]+\]\s*/,'').slice(0,80)
   const st=j.tasks.map(t=>t.status)
   const recent=Math.max(0,...j.sessions.map(s=>s.updated||0),...j.tasks.map(t=>t.created_at||0))
-  const running=st.some(x=>x==='running'||x==='ready'||x==='todo')||j.sessions.some(s=>Date.now()/1000-(s.updated||0)<180)
+  const running=st.some(x=>x==='running')||j.sessions.some(s=>s.source!=='subagent'&&Date.now()/1000-(s.updated||0)<900)
   const review=j.tasks.some(t=>/review/i.test(t.assignee||'')&&t.status!=='done'&&t.status!=='archived')||titles.some(t=>/review/i.test(t))&&running
-  j.mode=review?'Review':running?'Running':st.some(x=>x==='blocked')?'Review':'Done'
+  j.mode=review?'Review':running?'Running':st.some(x=>x==='review')?'Review':'Done'
   j.updated=recent
   const back=(j.name.match(/Backlog\s+(\d+)/i)||[])[1]
   j.short=back?('#'+back):(j.id.startsWith('s-')?j.id.slice(-4):j.id.replace(/^dot-astra-\d+-\d+-/,'#').replace(/^astra-wf-\d+-/,'')).slice(0,18)
@@ -359,7 +360,12 @@ function liveJobs(){
  }
  const rank=m=>m==='Running'?0:m==='Review'?1:2
  out.sort((a,b)=>rank(a.mode)-rank(b.mode)||(b.updated||0)-(a.updated||0))
- return out.slice(0,40)
+ const now=Date.now()/1000
+ return out.filter(j=>{
+  if(/^local-[0-9a-f]+$/i.test(j.name||''))return false
+  if(j.mode==='Running'||j.mode==='Review')return now-(j.updated||0)<6*3600 || j.tasks.some(t=>t.status==='running'||t.status==='review')
+  return now-(j.updated||0)<6*3600
+ }).slice(0,12)
 }
 function jobById(jid){return liveJobs().find(j=>j.id===jid)}
 function activeJob(){
