@@ -175,7 +175,23 @@ fn desktop_sessions(db: &Connection) -> Vec<Value> {
     session_list(db, false)
 }
 
-/// fresh_all=true lists every Fresh chat: Desktop chats plus worker (oneshot/tool) and subagent sessions.
+// Only known conversation sources are exposed. Unknown and internal sources stay excluded.
+const CONVERSATION_SOURCES: &[&str] = &[
+    "local", "desktop", "tui", "gui", "oneshot", "tool", "subagent",
+    "cli", "acp", "omher", "kanban", "bot_room", "api_server",
+    "slack", "discord", "telegram", "whatsapp", "whatsapp_cloud", "signal", "matrix",
+    "mattermost", "email", "sms", "bluebubbles", "google_chat", "irc", "line", "teams",
+    "simplex", "feishu", "dingtalk", "wecom", "wechat", "qqbot", "imessage", "zulip",
+    "a2a", "buzz", "ntfy", "photon", "raft", "relay",
+];
+
+fn session_sources_sql(fresh_all: bool) -> String {
+    const DESKTOP_SOURCES: &[&str] = &["local", "desktop", "tui", "gui"];
+    let sources = if fresh_all { CONVERSATION_SOURCES } else { DESKTOP_SOURCES };
+    sources.iter().map(|source| format!("'{}'", source)).collect::<Vec<_>>().join(",")
+}
+
+/// fresh_all=true lists every Fresh chat: Desktop, CLI, messenger, worker (oneshot/tool) and subagent sessions.
 fn session_list(db: &Connection, fresh_all: bool) -> Vec<Value> {
     let sc = columns(db, "sessions");
     if sc.is_empty() {
@@ -189,7 +205,7 @@ fn session_list(db: &Connection, fresh_all: bool) -> Vec<Value> {
     let sql = format!(
         "select s.id, s.source, {title_col}, s.started_at, {last_act}, coalesce(s.model,''), {mcount} from sessions s \
          where s.source in ({sources}) {hidden} order by {order} desc limit {limit}",
-        sources = if fresh_all { "'local','desktop','tui','gui','oneshot','tool','subagent'" } else { "'local','desktop','tui','gui'" },
+        sources = session_sources_sql(fresh_all),
         limit = if fresh_all { 600 } else { 120 });
     let mut out = vec![];
     let Ok(mut st) = db.prepare(&sql) else { return out };
@@ -728,5 +744,65 @@ fn main() {
     for stream in listener.incoming().flatten() {
         let cfg = cfg.clone();
         thread::spawn(move || handle(stream, cfg));
+    }
+}
+
+#[cfg(test)]
+mod session_filter_tests {
+    use super::*;
+
+    fn memory_db() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "create table sessions (id text, source text, title text, started_at real,
+                 last_activity_at real, model text, message_count integer, hidden integer);
+             create table messages (id integer, session_id text, role text, content text, timestamp real);",
+        ).unwrap();
+        db
+    }
+
+    fn add(db: &Connection, id: &str, source: Option<&str>, hidden: i64) {
+        db.execute(
+            "insert into sessions values (?1, ?2, ?1, 1, 1, '', 1, ?3)",
+            rusqlite::params![id, source, hidden],
+        ).unwrap();
+    }
+
+    fn ids(db: &Connection, fresh_all: bool) -> HashSet<String> {
+        session_list(db, fresh_all).iter()
+            .map(|v| v["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn fresh_sessions_include_cli_and_messaging_conversations() {
+        let db = memory_db();
+        let included = [
+            "local", "desktop", "tui", "gui", "oneshot", "tool", "subagent",
+            "cli", "slack", "telegram", "discord", "whatsapp", "email", "kanban",
+        ];
+        for source in included {
+            add(&db, source, Some(source), 0);
+        }
+        for source in ["webhook", "msgraph_webhook", "internal", "system", "", "unknown"] {
+            add(&db, &format!("excluded-{}", source), Some(source), 0);
+        }
+        add(&db, "null-source", None, 0);
+        add(&db, "hidden-cli", Some("cli"), 1);
+        add(&db, "hidden-slack", Some("slack"), 1);
+
+        let expected: HashSet<String> = included.iter().map(|s| s.to_string()).collect();
+        assert_eq!(ids(&db, true), expected);
+    }
+
+    #[test]
+    fn desktop_session_list_keeps_its_original_filter() {
+        let db = memory_db();
+        for source in ["local", "desktop", "tui", "gui", "cli", "slack", "subagent"] {
+            add(&db, source, Some(source), 0);
+        }
+        let expected: HashSet<String> = ["local", "desktop", "tui", "gui"]
+            .iter().map(|s| s.to_string()).collect();
+        assert_eq!(ids(&db, false), expected);
     }
 }
