@@ -8,3 +8,5 @@ try {
 } catch {
   document.documentElement.dataset.palette = "dark"
 }
+
+try { if (localStorage.getItem("omh.disableNebulaBg") === "1") document.documentElement.classList.add("omh-no-nebula") } catch {}
