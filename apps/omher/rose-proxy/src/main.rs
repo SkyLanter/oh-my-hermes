@@ -232,28 +232,74 @@ fn dechunk(b: &[u8]) -> Vec<u8> {
 }
 
 /// Replace the live page's phone script and stylesheet with the test build's.
+// The entry file commits a complete release. Directory enumeration may
+// return older hashed assets kept for existing clients in any order.
+fn entry_pair(entry: &str) -> Option<(&str, &str)> {
+    fn name<'a>(entry: &'a str, attr: &str, suffix: &str) -> Option<&'a str> {
+        let mut found = entry.split(attr).skip(1);
+        let value = found.next()?.split_once('"')?.0;
+        let hash = value.strip_suffix(suffix)?;
+        if found.next().is_some() || hash.is_empty() || hash.len() > 128 ||
+            !hash.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')) {
+            return None;
+        }
+        Some(value)
+    }
+    Some((name(entry, "src=\"/assets/phone-", ".js")?,
+          name(entry, "href=\"/assets/phone-", ".css")?))
+}
+
 fn swap_assets(html: &str, dist: &Path) -> String {
-    let mut js = None;
-    let mut css = None;
-    if let Ok(rd) = fs::read_dir(dist.join("assets")) {
-        for e in rd.flatten() {
-            let n = e.file_name().to_string_lossy().to_string();
-            if n.starts_with("phone-") && n.ends_with(".js") {
-                js = Some(n.clone());
-            }
-            if n.starts_with("phone-") && n.ends_with(".css") {
-                css = Some(n);
-            }
+    let Ok(entry) = fs::read_to_string(dist.join("phone.html")) else { return html.into() };
+    let Some((js, css)) = entry_pair(&entry) else { return html.into() };
+    let Ok(folder) = dist.join("assets").canonicalize() else { return html.into() };
+    if ![js, css].into_iter().all(|part| {
+        let p = folder.join(format!("phone-{part}"));
+        fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0)
+    }) { return html.into() }
+    let out = replace_attr(html, "src=\"/assets/phone-", ".js\"", &format!("src=\"/assets/phone-{js}\""));
+    let out = replace_attr(&out, "href=\"/assets/phone-", ".css\"", &format!("href=\"/assets/phone-{css}\""));
+    if entry_pair(&out) == Some((js,css)) { out } else { html.into() }
+}
+
+#[cfg(test)]
+mod entry_tests {
+    use super::*;
+    const PAGE: &str = r#"<script src="/assets/phone-A_v2.js"></script><link href="/assets/phone-X-7.css">"#;
+
+    #[test]
+    fn reads_only_an_unambiguous_pair_of_local_entry_names() {
+        assert_eq!(entry_pair(PAGE), Some(("A_v2.js","X-7.css")));
+        for bad in [PAGE.repeat(2), PAGE.replace("A_v2", "../other"),
+                    PAGE.replace("X-7", ""), PAGE.replace(".js", ".js?query")] {
+            assert!(entry_pair(&bad).is_none());
         }
     }
-    let mut out = html.to_string();
-    if let Some(js) = js {
-        out = replace_attr(&out, "src=\"/assets/phone-", ".js\"", &format!("src=\"/assets/{}\"", js));
+
+    #[test]
+    fn a_retained_release_cannot_win_and_partial_releases_do_not_mix() {
+        let root = std::env::temp_dir().join(format!("rose-bootstrap-{}-{:?}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&root).unwrap();
+        let assets = root.join("assets");
+        fs::create_dir(&assets).unwrap();
+        let original = PAGE.replace("A_v2", "old").replace("X-7", "old");
+        fs::write(root.join("phone.html"), PAGE).unwrap();
+        for n in ["phone-z-old.js","phone-z-old.css","phone-A_v2.js"] {
+            fs::write(assets.join(n), "asset").unwrap();
+        }
+        assert_eq!(swap_assets(&original,&root), original);
+        fs::write(assets.join("phone-X-7.css"), "asset").unwrap();
+        assert_eq!(swap_assets(&original,&root), PAGE);
+        let absent = original.replace("href=", "alt=");
+        assert_eq!(swap_assets(&absent,&root), absent);
+        for n in ["phone-z-old.js","phone-z-old.css","phone-A_v2.js","phone-X-7.css"] {
+            fs::remove_file(assets.join(n)).unwrap();
+        }
+        fs::remove_file(root.join("phone.html")).unwrap();
+        fs::remove_dir(assets).unwrap();
+        fs::remove_dir(root).unwrap();
     }
-    if let Some(css) = css {
-        out = replace_attr(&out, "href=\"/assets/phone-", ".css\"", &format!("href=\"/assets/{}\"", css));
-    }
-    out
 }
 
 fn replace_attr(html: &str, start: &str, end: &str, with: &str) -> String {
