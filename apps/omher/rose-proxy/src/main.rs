@@ -385,7 +385,8 @@ fn profile_dir(cfg: &Cfg, bot: &str) -> Option<PathBuf> {
 
 
 fn hermes_python() -> String {
-    let python = r"C:\hermes\payload\hermes-agent\venv\Scripts\python.exe";
+    if let Ok(p) = env::var("ROSE_PYTHON") { if Path::new(&p).is_file() { return p; } }
+    let python = r"C:\hermes\home\installs\4c11c00f874c8074\environments\5eac49ca00364fc084e3608744c9c097\venv\Scripts\python.exe";
     if Path::new(python).is_file() { python.to_string() } else { env::var("LOCALAPPDATA").map(|l| format!(r"{}\OMH-Stock-702\venv\Scripts\python.exe", l)).unwrap_or_default() }
 }
 fn stamp() -> String {
@@ -512,8 +513,7 @@ fn rose_route(c: &mut TcpStream, method: &str, path: &str, h: &HashMap<String, S
                 let code = format!("import sys; from hermes_cli.profiles import set_profile_display_name; set_profile_display_name(sys.argv[1], sys.argv[2])");
                 let py = Path::new(&cfg.hermes_exe).parent().map(|p| p.to_path_buf()).unwrap_or_default();
                 let _ = py;
-                let python = r"C:\hermes\payload\hermes-agent\venv\Scripts\python.exe";
-                let python = if Path::new(python).is_file() { python.to_string() } else { env::var("LOCALAPPDATA").map(|l| format!(r"{}\OMH-Stock-702\venv\Scripts\python.exe", l)).unwrap_or_default() };
+                let python = hermes_python();
                 let st = Command::new(&python).args(["-c", &code, &bot, name]).env("HERMES_HOME", &cfg.hermes_home).output();
                 match st {
                     Ok(o) if o.status.success() => applied.push("name"),
