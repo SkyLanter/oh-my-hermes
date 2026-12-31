@@ -19,8 +19,8 @@ _FLEET_OFFLINE_UNTIL = {}   # alias -> monotonic_ts
 _FLEET_REFRESHING = set()   # (alias, path) currently refreshing in background
 _FLEET_FRESH_TTL = 5.0
 _FLEET_STALE_TTL = 180.0
-_FLEET_OFFLINE_BACKOFF = 30.0
-_FLEET_FAST_TIMEOUT = 2.5
+_FLEET_OFFLINE_BACKOFF = 10.0
+_FLEET_FAST_TIMEOUT = 5.0
 
 
 from concurrent.futures import ThreadPoolExecutor
@@ -162,14 +162,23 @@ class FleetReader:
     def close(self):
         pass
 
-    def _get_direct(self, path, timeout=_FLEET_FAST_TIMEOUT):
+    def _get_direct(self, path, timeout=_FLEET_FAST_TIMEOUT, retries=1, mark_offline=True):
         req = urllib.request.Request(self.url + path, headers={"Authorization": "Bearer " + self.token})
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
-            with _FLEET_CACHE_LOCK:
-                _FLEET_OFFLINE_UNTIL[self.alias] = _time.monotonic() + _FLEET_OFFLINE_BACKOFF
+        last_err = None
+        for attempt in range(retries + 1):
+            try:
+                with urllib.request.urlopen(req, timeout=timeout if attempt == 0 else max(timeout, 6.0)) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                last_err = None
+                break
+            except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+                last_err = exc
+                if attempt < retries:
+                    _time.sleep(0.25)
+        if last_err is not None:
+            if mark_offline:
+                with _FLEET_CACHE_LOCK:
+                    _FLEET_OFFLINE_UNTIL[self.alias] = _time.monotonic() + _FLEET_OFFLINE_BACKOFF
             raise ValueError(f"Cannot reach {self.label} over Tailscale ({self.url}).") from None
         if not isinstance(data, dict):
             raise ValueError(f"Invalid response from {self.label}.")
@@ -187,7 +196,7 @@ class FleetReader:
             _FLEET_REFRESHING.add(key)
         def _run():
             try:
-                self._get_direct(path, timeout=6.0)
+                self._get_direct(path, timeout=6.0, retries=1, mark_offline=False)
             except Exception:
                 pass
             finally:

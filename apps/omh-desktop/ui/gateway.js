@@ -91,7 +91,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
   }
   function status() {
     const warnings = [disconnected ? "" : issue, note]
-    if (g.issues) warnings.push(`${g.issues} archive(s) unavailable`)
+    if (g.issues && g.tab !== "graph") warnings.push(`${g.issues} archive(s) unavailable`)
     if (g.truncated) warnings.push("Showing the most recent history")
     replace($(".gw-notices"), warnings.filter(Boolean).map(value => `<span>${esc(value)}</span>`).join(""))
     const live = root.open && !document.hidden && document.hasFocus()
