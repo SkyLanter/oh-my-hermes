@@ -66,8 +66,9 @@ function render(){
  if(parts.length>4||parts[3]&&!/^[a-zA-Z0-9_.-]+$/.test(parts[3])||!/^[a-zA-Z0-9_.:-]+$/.test(thread)){go('home',true);return}
  chatKey=id+'/'+thread
  if(prior!==path){if($('.scroll'))scrolls[prior]=$('.scroll').scrollTop;if(playing){speechSynthesis.cancel();playing=false}file=null}
- if(dlg.open)dlg.close()
- if(prior!==path||!page.children.length||!sheet){
+ const hold=dlg.open&&!!sheet&&prior===path
+ if(dlg.open&&!hold)dlg.close()
+ if(true){
   const pos=prior===path?$('.scroll')?.scrollTop:scrolls[path]
   page.innerHTML=base==='home'?home():base==='fleet'?fleet():base==='needs'?inbox():base==='settings'?settings():base==='profile'?profilePage():chat()
   if($('.scroll'))$('.scroll').scrollTop=pos||0
@@ -78,7 +79,7 @@ function render(){
   }
  }
  navigation()
- if(sheet)showSheet()
+ if(sheet&&!hold)showSheet()
  document.title=(base==='chat'||base==='watch'?L.name(id):base==='profile'?'Profile':tabs.find(t=>t[0]===base)?.[2]||'Chats')+' · omher'
 }
 function navigation(){
@@ -254,11 +255,11 @@ function transcript(){
  for(const it of items){
   if(it.ts){const d=dayLabel(it.ts);if(d!==day){day=d;html+='<div class="date">'+E(d)+'</div>'}}
   if(it.kind==='user')html+='<div class="bubble">'+E(it.text)+'</div>'
-  else if(it.kind==='assistant')html+=reply(L.md(it.text,diagramFor),'h',L.clock(it.ts))
+  else if(it.kind==='assistant')html+=reply(L.md(it.text,diagramFor),id,L.clock(it.ts))
   else if(it.kind==='approval'||it.kind==='clarify')html+=group('<div class="msghead">'+avatarFor(id)+'<span class="grow">'+E(L.name(id))+'</span><time>'+E(L.clock(it.ts))+'</time></div><div class="body"><p>'+E(it.title||it.question||'')+'</p></div>')
   else if(it.kind==='system'||it.kind==='briefNotice')html+='<div class="date">'+E(L.plain(it.text||it.title||''))+'</div>'
  }
- if(c.turn&&c.turn.streaming)html+=reply(L.md(c.turn.streaming,diagramFor),'h','now')
+ if(c.turn&&c.turn.streaming)html+=reply(L.md(c.turn.streaming,diagramFor),id,'now')
  if(!items.length&&!c.turn)html+='<div class="empty">'+avatarFor(id)+'<h2>'+(thread==='main'?'No messages yet':'New thread')+'</h2>Message '+E(L.name(id))+' to begin.</div>'
  html+=workButton(key)
  return html
@@ -554,7 +555,7 @@ function liveIssues(){
    const it=items[i]
    if(it.kind==='assistant'&&/\b(fail|failed|paused|error|missing)\b/i.test(it.text||'')){
     const text=L.plain(it.text)
-    out.push({key:'fail|'+bot+'|'+it.id,kind:'Failure',color:'bad',from:L.name(bot.split('#')[0]),time:L.clock(it.ts),name:text.split(/(?<=[.!?])\s/)[0].slice(0,80),body:text.slice(0,220),action:'Open chat',act:'goto:'+(L.writable(bot.split('#')[0])?'chat/':'watch/')+bot.split('#')[0]+'/main'})
+    out.push({key:'fail|'+bot+'|'+it.id,kind:'Failure',color:'bad',from:L.name(bot.split('#')[0]),time:L.clock(it.ts),name:(()=>{const first=text.split(/(?<=[.!?])\s/)[0];return first.length>52?first.slice(0,52).replace(/\s+\S*$/,'')+'…':first})(),body:text.slice(0,220),action:'Open chat',act:'goto:'+(L.writable(bot.split('#')[0])?'chat/':'watch/')+bot.split('#')[0]+'/main'})
     break
    }
   }
