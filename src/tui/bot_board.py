@@ -520,7 +520,7 @@ def started_at(fingerprint: int, now: float) -> float | None:
     macOS' fingerprint is the start time itself in centiseconds; Linux's is
     clock ticks since boot, which `CLOCK_BOOTTIME` turns into an age.
     """
-    if sys.platform == "darwin":
+    if sys.platform in ("darwin", "win32"):
         return fingerprint / 100
     if sys.platform.startswith("linux"):
         try:
@@ -553,6 +553,89 @@ def resident_bytes(pid: int) -> int | None:
     return struct.unpack_from("Q", buffer.raw, 8)[0]
 
 
+def _windows_process_info(pid: int):
+    """Return (creation time in centiseconds, command line) for a live Windows process."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        code = wintypes.DWORD()
+        if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != 259:
+            return None
+        created, exited, kern, user = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(exited),
+                                      ctypes.byref(kern), ctypes.byref(user)):
+            return None
+        ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+        started = (ticks - 116444736000000000) / 100000
+        command = ""
+        try:
+            class UnicodeString(ctypes.Structure):
+                _fields_ = [("Length", wintypes.USHORT), ("MaximumLength", wintypes.USHORT),
+                            ("Buffer", ctypes.c_void_p)]
+            nt = ctypes.WinDLL("ntdll")
+            query = nt.NtQueryInformationProcess
+            query.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG,
+                              ctypes.POINTER(wintypes.ULONG)]
+            query.restype = ctypes.c_long
+            size = wintypes.ULONG()
+            query(handle, 60, None, 0, ctypes.byref(size))  # ProcessCommandLineInformation
+            if 0 < size.value <= 1024 * 1024:
+                buf = ctypes.create_string_buffer(size.value)
+                if query(handle, 60, buf, size, ctypes.byref(size)) == 0:
+                    value = UnicodeString.from_buffer(buf)
+                    if value.Buffer and value.Length:
+                        command = ctypes.wstring_at(value.Buffer, value.Length // 2)
+        except (AttributeError, OSError, ValueError):
+            pass
+        if not command:
+            import subprocess
+            shell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+            script = (f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine")
+            result = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", script],
+                                    capture_output=True, text=True, timeout=5,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            command = (result.stdout or "").strip()
+        return round(started), command
+    except (AttributeError, OSError, ValueError, subprocess_error()):
+        return None
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def subprocess_error():
+    import subprocess
+    return subprocess.SubprocessError
+
+
+def _windows_gateway_is_record(pid: int, recorded_start: Any) -> bool:
+    recorded = _fingerprint_value(recorded_start)
+    if recorded is None:
+        return False
+    try:
+        info = _windows_process_info(pid)
+        if not info:
+            return False
+        current, command = info
+        if abs(current - recorded) > START_TIME_TOLERANCE:
+            return False
+        command = command.lower().replace("/", "\\")
+        if not re.search(r"(?:^|\s)gateway(?:\s+)run(?:\s|$)", command):
+            return False
+        return "hermes_cli" in command or re.search(r'(?:^|[\\/"\s])hermes(?:\.exe|\\main\.py)?["\s]', command) is not None
+    except Exception:
+        return False
+
+
 def process_is_record(pid: int | None, recorded_start: Any) -> bool:
     """Whether `pid` runs and is the process that recorded `recorded_start`.
 
@@ -563,6 +646,8 @@ def process_is_record(pid: int | None, recorded_start: Any) -> bool:
     match, so a board never calls a reused pid a running gateway. Only a
     record without a start time is taken on its pid alone.
     """
+    if pid is not None and sys.platform == "win32":
+        return _windows_gateway_is_record(pid, recorded_start)
     if pid is None or not ON_POSIX or not pid_exists(pid):
         return False
     current, zombie = process_facts(pid)
