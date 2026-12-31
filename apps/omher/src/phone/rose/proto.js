@@ -100,7 +100,7 @@ function avatarFor(id,online=true){
  const n=k==='h'?1:Math.max(1,Math.min(4,+(L.name(id).match(/(\d)/)||[,2])[1]))
  return '<span class="avatar jelly j'+n+'"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#bot'+n+'"/></svg><i class="'+(online?'green':'gray')+'"></i></span>'
 }
-const avatar=(id,online=true)=>avatarFor(id,online)
+
 function home(){
  return '<header class="header"><img class="logo" src="'+(window.__ROSE_WING__||'assets/wing.svg')+'" alt=""><h1>Chats</h1>'+L.connBadge()+btn('find',ic(state.search?'close':'search'),'','Search chats')+'</header><div class="scroll">'+
  (state.search?search('search',q,'Search bots and messages'):'')+chips(['All','Working','Reviewers','Offline'],homeFilter,'filter')+'<div id="results">'+homeList()+'</div></div>'
@@ -405,7 +405,7 @@ function lead(j,m){
  const leadS=leadSessions(j,m)[0]
  const target=leadS?'fleet:'+m.id+':'+leadS.id:''
  const n=(m.name.match(/(\d)/)||[,'2'])[1]
- return '<div class="lead">'+btn(target?'goto:watch/'+target+'/job'+j.id:'goto:fleet',avatar('s'+n,m.online)+row('<b>'+E(m.name)+'</b>','<span data-count="'+E(k)+'">'+E(counts(j,m))+'</span>'),'grow')+
+ return '<div class="lead">'+btn(target?'goto:watch/'+target+'/job'+j.id:'goto:fleet',avatarFor('s'+n,m.online)+row('<b>'+E(m.name)+'</b>','<span data-count="'+E(k)+'">'+E(counts(j,m))+'</span>'),'grow')+
  (m.online&&b.total?twist('expand:'+k,ic(isOpen?'up':'down'),'','Subagents on '+E(m.name),isOpen):'')+'</div>'+
  (isOpen?'<div class="kids" data-kids="'+E(k)+'">'+children(j,m,b)+'</div>':'')
 }
