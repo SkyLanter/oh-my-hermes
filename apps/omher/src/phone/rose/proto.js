@@ -412,9 +412,10 @@ function counts(j,m){
  return b.active+' active · '+b.done+' done · '+b.idle+' idle'
 }
 function children(j,m,b){
- const max=state.expanded['all'+j.id+m.id]?b.total:3
+ const key=j.id+'-'+m.id
+ const max=state.expanded['all'+key]?b.total:3
  return Array.from({length:Math.min(max,b.total)},(_,i)=>agentRow(j,m,i+1,b)).join('')+
- (b.total>3?btn('all:'+j.id+'|'+m.id,max===3?'All '+b.total+' subagents '+ic('down'):'Show fewer '+ic('up'),'viewAll'):'')
+ (b.total>3?btn('all:'+key,max===3?'All '+b.total+' subagents '+ic('down'):'Show fewer '+ic('up'),'viewAll'):'')
 }
 function twist(act,text,cls,aria,open){return btn(act,text,cls,aria).replace('<button','<button aria-expanded="'+!!open+'"')}
 function lead(j,m){
@@ -700,7 +701,7 @@ function act(action,el){
   case 'expand':case 'all':{
    const key=name==='all'?'all'+v:v
    state.expanded[key]=!state.expanded[key];save();render()
-   if(name==='all'&&!state.expanded[key])$('[data-kids="'+v.slice(0,3)+'-'+v.slice(3)+'"]')?.scrollIntoView({block:'nearest'})
+   if(name==='all'&&!state.expanded[key])$('[data-kids="'+CSS.escape(v)+'"]')?.scrollIntoView({block:'nearest'})
    break
   }
   case 'fold':state.expanded={};save();render();break
