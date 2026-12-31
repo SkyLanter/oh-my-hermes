@@ -79,7 +79,7 @@ function render(){
   }
  }
  navigation()
- if(sheet&&!hold)showSheet()
+ if(sheet&&(!hold||sheet==='threads'))showSheet()
  document.title=(base==='chat'||base==='watch'?L.name(id):base==='profile'?'Profile':tabs.find(t=>t[0]===base)?.[2]||'Chats')+' · omher'
 }
 function navigation(){
