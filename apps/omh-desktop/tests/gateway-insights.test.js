@@ -63,7 +63,7 @@ test("Usage groups the same model and provider, preserves actual and estimated c
   assert.match(html, /Input tokens<\/small><b>6,000/)
   assert.match(html, /Output tokens<\/small><b>1,200/)
   assert.match(html, /Recorded cost<\/small><b>\$1\.25/)
-  assert.match(html, /Estimated cost (DeepSeek API price)<\/small><b>\$1\.62/)
+  assert.match(html, /Estimated cost \(DeepSeek API price\)<\/small><b>\$1\.62/)
   assert.match(html, /openai.svg/)
   assert.doesNotMatch(html, /gpt-<x>|data-gw="bot"/)
   g.model = JSON.stringify(["local", row.model])
@@ -73,7 +73,7 @@ test("Usage groups the same model and provider, preserves actual and estimated c
   g.scope = "home"
   const scoped = gatewayUsage(g)
   assert.match(scoped, /Recorded cost<\/small><b>—/)
-  assert.match(scoped, /Estimated cost (DeepSeek API price)<\/small><b>\$0\.54/)
+  assert.match(scoped, /Estimated cost \(DeepSeek API price\)<\/small><b>\$0\.54/)
   assert.match(scoped, /Reasoning<\/small><b>310/)
   assert.doesNotMatch(scoped, /data-gw="bot" data-key="work"/)
 })

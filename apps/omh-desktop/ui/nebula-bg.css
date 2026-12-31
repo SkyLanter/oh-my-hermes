@@ -1,0 +1,96 @@
+/* App-wide Plum Veil Nebula background (isolated, revertible).
+   Toggle off at runtime: localStorage.setItem('omh.disableNebulaBg', '1'); location.reload();
+   Or add class 'omh-no-nebula' to <html>, or remove this stylesheet from index.html. */
+
+html:not(.omh-no-nebula) {
+  background: var(--bg);
+}
+
+/* Single fixed full-window nebula layer + dark Rose scrim (>= 4.5:1 text contrast) */
+html:not(.omh-no-nebula) body::before,
+html:not(.omh-no-nebula) .gw[open]::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 80% 60% at 18% 14%, rgba(255, 149, 203, 0.08), transparent 62%),
+    radial-gradient(ellipse 70% 55% at 84% 78%, rgba(211, 164, 255, 0.07), transparent 64%),
+    linear-gradient(180deg, rgba(24, 15, 26, 0.72) 0%, rgba(24, 15, 26, 0.80) 100%),
+    url("./assets/nebula-bg.webp");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+/* Keep app content cleanly above the fixed nebula layer */
+html:not(.omh-no-nebula) #root,
+html:not(.omh-no-nebula) #app,
+html:not(.omh-no-nebula) .gw[open] > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Let the nebula show through flat/blank background areas */
+html:not(.omh-no-nebula) body,
+html:not(.omh-no-nebula) #root,
+html:not(.omh-no-nebula) #app,
+html:not(.omh-no-nebula) main,
+html:not(.omh-no-nebula) .stage,
+html:not(.omh-no-nebula) .chat,
+html:not(.omh-no-nebula) .intro,
+html:not(.omh-no-nebula) .gw[open],
+html:not(.omh-no-nebula) .gw-panel,
+html:not(.omh-no-nebula) .gw-right,
+html:not(.omh-no-nebula) .gw-reading,
+html:not(.omh-no-nebula) .gwi {
+  background-color: transparent;
+}
+
+/* Sidebars, headers & panels keep their Rose surfaces (subtle translucency only) */
+html:not(.omh-no-nebula) aside,
+html:not(.omh-no-nebula) .side,
+html:not(.omh-no-nebula) .sidebar,
+html:not(.omh-no-nebula) .gw-rail {
+  background: color-mix(in srgb, var(--side) 86%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+html:not(.omh-no-nebula) .gw-top {
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+/* Keep Astra Graph's own dedicated interactive nebula sky opaque above the app layer */
+html:not(.omh-no-nebula) .fm-astra {
+  background: var(--bg);
+}
+html:not(.omh-no-nebula) .fm-astra .fm-title.gwi-title {
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+/* Cards, message bubbles, code blocks, dialogs, and inputs stay crisp & fully readable */
+html:not(.omh-no-nebula) .gwi-summary,
+html:not(.omh-no-nebula) .gwi-list,
+html:not(.omh-no-nebula) .gwi-model,
+html:not(.omh-no-nebula) .gwi-node,
+html:not(.omh-no-nebula) .gwi-recent,
+html:not(.omh-no-nebula) .browserPreference,
+html:not(.omh-no-nebula) .workRows,
+html:not(.omh-no-nebula) .introcard {
+  background-color: color-mix(in srgb, var(--tile) 90%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+html:not(.omh-no-nebula) pre,
+html:not(.omh-no-nebula) code,
+html:not(.omh-no-nebula) .composer,
+html:not(.omh-no-nebula) textarea,
+html:not(.omh-no-nebula) input,
+html:not(.omh-no-nebula) .dialog .box,
+html:not(.omh-no-nebula) .gw-confirm {
+  backdrop-filter: none;
+}
