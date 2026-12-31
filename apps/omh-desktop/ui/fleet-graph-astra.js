@@ -11,6 +11,8 @@ let instance = null
 let lastSentTime = 0
 
 export function isFleetGraphScope(g) {
+  // "Show on graph" for one bot sets g.scope; that per-bot view keeps the bot graph.
+  if (g?.scope) return false
   const alias = String(g?.alias || "").toLowerCase()
   return !alias || alias === "all-nucs" || alias === "all" || alias === "fleet"
 }
