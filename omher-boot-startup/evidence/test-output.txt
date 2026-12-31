@@ -1,0 +1,105 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s
+     Running unittests src\lib.rs (target\debug\build\omher-boot-startup/74b26da0159c33e0\out\omher_boot_startup-74b26da0159c33e0.exe)
+
+running 70 tests
+test json::tests::object_lookup_and_missing ... ok
+test policy::tests::all_codes_is_sorted_unique_and_complete ... ok
+test json::tests::parses_primitives_and_round_trips ... ok
+test policy::tests::auth_01_requires_cloudflare_access ... ok
+test policy::tests::acct_02_rejects_admin_or_system_flags ... ok
+test json::tests::rejects_malformed ... ok
+test policy::tests::acct_01_rejects_empty_and_system_accounts ... ok
+test model::tests::missing_or_wrong_type_is_error ... ok
+test policy::tests::auth_04_requires_verifier ... ok
+test model::tests::round_trips_through_json ... ok
+test policy::tests::auth_02_validates_team ... ok
+test policy::tests::auth_03_validates_aud ... ok
+test policy::tests::auto_01_forbids_autologin ... ok
+test policy::tests::auto_02_forbids_autoadminlogon ... ok
+test policy::tests::auto_03_forbids_default_password ... ok
+test policy::tests::auto_violations_emit_all_three_in_order ... ok
+test policy::tests::boot_01_requires_boot_and_enabled ... ok
+test policy::tests::boot_02_bounds_delay ... ok
+test policy::tests::compliant_plan_passes_clean ... ok
+test policy::tests::enc_01_requires_owner_only_env_file ... ok
+test policy::tests::detail_names_offending_value ... ok
+test policy::tests::env_01_forbids_access_off ... ok
+test policy::tests::env_02_requires_team_and_aud_matching_plan ... ok
+test policy::tests::env_03_detail_does_not_leak_token_value ... ok
+test policy::tests::env_03_requires_tokens_matching_plan ... ok
+test policy::tests::env_05_host_token_only_on_host_token_line ... ok
+test policy::tests::env_04_requires_loopback_bind ... ok
+test policy::tests::env_findings_are_ordered_01_through_05 ... ok
+test policy::tests::env_compliant_artifact_passes ... ok
+test policy::tests::everything_broken_emits_every_code_once_in_rule_table_order ... ok
+test policy::tests::finding_new_sets_code_and_detail ... ok
+test policy::tests::net_01_requires_loopback_bind ... ok
+test policy::tests::net_02_requires_nonzero_port ... ok
+test policy::tests::net_03_forbids_tailscale_funnel ... ok
+test policy::tests::net_05_forbids_inbound_firewall_rule ... ok
+test policy::tests::net_04_forbids_public_listener ... ok
+test policy::tests::origin_01_accepts_valid_access_origins ... ok
+test policy::tests::path_01_accepts_absolute_paths_with_dot_dot_inside_names ... ok
+test policy::tests::path_02_env_file_must_be_distinct ... ok
+test policy::tests::priv_02_requires_least_privilege ... ok
+test policy::tests::origin_01_rejects_invalid_origins ... ok
+test policy::tests::priv_01_requires_s4u ... ok
+test policy::tests::schema_01_rejects_wrong_schema ... ok
+test policy::tests::priv_03_forbids_stored_password ... ok
+test policy::tests::path_01_validates_absolute_windows_paths ... ok
+test policy::tests::tok_02_requires_distinct_tokens ... ok
+test policy::tests::task_01_accepts_boundary_names ... ok
+test policy::tests::tok_03_forbids_tokens_in_argv ... ok
+test policy::tests::task_01_rejects_bad_names ... ok
+test policy::tests::tok_01_validates_token_shape ... ok
+test policy::tests::tok_05_forbids_host_token_in_page ... ok
+test policy::tests::tok_04_validates_token_file_mode ... ok
+test policy::tests::xml_01_requires_boot_trigger_and_forbids_logon_trigger ... ok
+test policy::tests::xml_03_requires_least_privilege ... ok
+test policy::tests::xml_02_requires_s4u_logon_type ... ok
+test policy::tests::xml_04_forbids_password_element_and_stored_password ... ok
+test policy::tests::xml_05_forbids_public_bind_tokens_and_access_off ... ok
+test policy::tests::xml_06_accepts_literal_policy_form_too ... ok
+test policy::tests::xml_06_requires_ignore_new_policy ... ok
+test policy::tests::xml_compliant_artifact_passes ... ok
+test policy::tests::xml_findings_are_ordered_01_through_06 ... ok
+test render::tests::env_dir_derivation ... ok
+test render::tests::env_file_has_exact_lines_in_order ... ok
+test render::tests::page_safe_app_env_is_single_relay_line ... ok
+test render::tests::rollback_has_seven_ordered_steps ... ok
+test render::tests::xml_escapes_values ... ok
+test render::tests::rollback_markdown_has_header_list_and_backup_note ... ok
+test render::tests::xml_has_no_logon_trigger_or_password_or_tokens ... ok
+test render::tests::refuses_non_compliant_plans ... ok
+test render::tests::xml_has_required_markers ... ok
+
+test result: ok. 70 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\main.rs (target\debug\build\omher-boot-startup/c78c00c2037a02e0\out\omher_boot_startup-c78c00c2037a02e0.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\contract.rs (target\debug\build\omher-boot-startup/89b1612804ae9f15\out\contract-89b1612804ae9f15.exe)
+
+running 9 tests
+test policy_codes_cover_every_rule_family_in_order ... ok
+test tampered_env_file_is_detected ... ok
+test valid_plan_passes_policy_and_renders_required_artifacts ... ok
+test tampered_task_xml_is_detected ... ok
+test non_compliant_plans_are_refused_with_their_policy_codes ... ok
+test every_invalid_fixture_emits_the_codes_replay_expects ... ok
+test cli_replay_runs_every_fixture_case ... ok
+test cli_render_writes_four_artifacts_that_pass_their_checks ... ok
+test cli_check_and_rollback_work_on_fixtures ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Doc-tests omher_boot_startup
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+test_exit=0

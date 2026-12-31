@@ -1,0 +1,15 @@
+[package]
+name = "omher-boot-startup"
+version = "0.1.0"
+edition = "2021"
+description = "Authenticated private omher boot startup plan: policy, rendered Windows scheduled task, env and rollback notes"
+
+[lib]
+name = "omher_boot_startup"
+path = "src/lib.rs"
+
+[[bin]]
+name = "omher-boot-startup"
+path = "src/main.rs"
+
+[dependencies]

@@ -1,0 +1,70 @@
+{
+  "cases": [
+    {
+      "name": "valid_plan",
+      "plan_file": "valid_plan.json",
+      "expect_pass": true,
+      "expect_codes": []
+    },
+    {
+      "name": "bad_autologin",
+      "plan_file": "bad_autologin.json",
+      "expect_pass": false,
+      "expect_codes": ["AUTO-01", "AUTO-02", "AUTO-03"]
+    },
+    {
+      "name": "bad_public_bind",
+      "plan_file": "bad_public_bind.json",
+      "expect_pass": false,
+      "expect_codes": ["NET-01", "NET-04", "NET-05"]
+    },
+    {
+      "name": "bad_access_off",
+      "plan_file": "bad_access_off.json",
+      "expect_pass": false,
+      "expect_codes": ["AUTH-01"]
+    },
+    {
+      "name": "bad_password_logon",
+      "plan_file": "bad_password_logon.json",
+      "expect_pass": false,
+      "expect_codes": ["PRIV-01", "PRIV-02", "PRIV-03"]
+    },
+    {
+      "name": "bad_funnel",
+      "plan_file": "bad_funnel.json",
+      "expect_pass": false,
+      "expect_codes": ["NET-03"]
+    },
+    {
+      "name": "bad_tokens",
+      "plan_file": "bad_tokens.json",
+      "expect_pass": false,
+      "expect_codes": ["TOK-02", "TOK-03", "TOK-04"]
+    },
+    {
+      "name": "bad_account",
+      "plan_file": "bad_account.json",
+      "expect_pass": false,
+      "expect_codes": ["ACCT-01", "ACCT-02"]
+    },
+    {
+      "name": "bad_paths",
+      "plan_file": "bad_paths.json",
+      "expect_pass": false,
+      "expect_codes": ["PATH-01", "PATH-02"]
+    },
+    {
+      "name": "bad_origin_team",
+      "plan_file": "bad_origin_team.json",
+      "expect_pass": false,
+      "expect_codes": ["ORIGIN-01", "AUTH-02", "AUTH-03", "AUTH-04"]
+    },
+    {
+      "name": "bad_trigger",
+      "plan_file": "bad_trigger.json",
+      "expect_pass": false,
+      "expect_codes": ["BOOT-01", "BOOT-02"]
+    }
+  ]
+}

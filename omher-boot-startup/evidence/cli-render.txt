@@ -1,0 +1,2 @@
+{"pass":true,"out_dir":"evidence/rendered","files":["task.xml","remote.env","app.env","rollback.md"],"findings":[]}
+exit=0
