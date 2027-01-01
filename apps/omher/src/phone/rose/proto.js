@@ -34,20 +34,21 @@ function syncSettings(){
 let layoutWidth=0,restHeight=0,keyboard=false,settleViewport,suspended=false
 function viewport(){
  const v=window.visualViewport
- if(!v||v.scale!==1)return
+ if(!v||Math.abs(v.scale-1)>.001)return
  // iOS shrinks and pans the visual viewport while the keyboard animates.
  // Move the chat with it, but clip the last full-height sky instead of
  // squeezing the movie. A real width change starts a new layout.
  const editing=document.activeElement?.matches('textarea,input,[contenteditable="true"]')
  const width=Math.round(v.width)
- // In the iOS app switcher the viewport can lose exactly the status-bar
- // inset, even with a focused field and no keyboard. Only a full-width
- // installed app may recover that inset from the screen dimensions.
- const app=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches
+ // On launch and resume WebKit can report a short layout as well as a
+ // short visual viewport. The safe-area padding may still be zero or
+ // differ from the lost height. Never extend a Safari tab under its bars.
+ const app=navigator.standalone===true||matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches
  let frame=app?Math.max(innerHeight,document.documentElement.clientHeight,v.height):v.height
- const top=app&&v.height<Math.max(frame,screen.height)?parseFloat(getComputedStyle(page).paddingTop):0
- if(app&&top>0&&screen.width===width&&Math.abs(screen.height-frame-top)<=1)frame=screen.height
- const statusOnly=top>0&&Math.abs(frame-v.height-top)<=1
+ const wholePhone=app&&Math.abs(screen.width-width)<=1&&width<=480&&screen.height>width
+ const top=wholePhone?parseFloat(getComputedStyle(page).paddingTop)||0:0
+ if(wholePhone&&screen.height>frame&&screen.height-frame<=Math.max(64,top+4))frame=screen.height
+ const statusOnly=wholePhone&&frame-v.height<=Math.max(50,top+3)
  if(width!==layoutWidth){
   layoutWidth=width
   keyboard=false
@@ -65,6 +66,7 @@ function viewport(){
  const typing=keyboard&&!snapshot
  const full=Math.max(restHeight,frame)
  const height=app&&!typing?full:v.height
+ document.documentElement.toggleAttribute('data-full-window',app&&!typing)
  phone.style.setProperty('--covered',Math.max(0,full-height)+'px')
  phone.toggleAttribute('data-keyboard',typing)
  document.documentElement.style.setProperty('--height',height+'px')
@@ -76,6 +78,7 @@ function viewport(){
 window.visualViewport?.addEventListener('resize',viewport)
 window.visualViewport?.addEventListener('scroll',viewport)
 window.addEventListener('resize',viewport)
+matchMedia('(display-mode: standalone), (display-mode: fullscreen)').addEventListener?.('change',viewport)
 for(const event of ['focusin','focusout'])phone.addEventListener(event,()=>requestAnimationFrame(viewport))
 window.addEventListener('pagehide',()=>{suspended=true;viewport()})
 window.addEventListener('pageshow',()=>{suspended=false;viewport()})
