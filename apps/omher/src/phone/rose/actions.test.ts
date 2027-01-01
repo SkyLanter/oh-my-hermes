@@ -79,10 +79,13 @@ function coldLaunch(hash = "") {
   const status = { conn: "connecting", botsRead: false };
   const sourceBlock = source.slice(source.indexOf("let launch=location.hash"), source.indexOf("function render()"));
   const L = { store: { getState: () => status }, hermes: () => ({ name: "default" }), sharedThread };
+  const render = vi.fn();
+  const setTimeout = vi.fn((_callback: () => void, _ms: number) => 42);
+  const clearTimeout = vi.fn();
   const app = runInNewContext(sourceBlock + "\n({launchShared,cancelLaunch})", {
-    location: {hash}, window: {addEventListener: vi.fn()}, go, L,
+    location: {hash}, go, L, render, setTimeout, clearTimeout,
   });
-  return { ...app, go, sharedThread, status };
+  return { ...app, go, sharedThread, status, render, setTimeout, clearTimeout };
 }
 
 it("waits for the native bot list and opens the pin once without adding a back entry", async () => {
@@ -95,6 +98,22 @@ it("waits for the native bot list and opens the pin once without adding a back e
   await Promise.resolve();
   expect(app.sharedThread).toHaveBeenCalledTimes(1);
   expect(app.go.mock.calls).toEqual([["chat/default/local-pin", true]]);
+  expect(app.setTimeout).toHaveBeenCalledTimes(1);
+  expect(app.clearTimeout).toHaveBeenCalledWith(42);
+  expect(app.render).not.toHaveBeenCalled();
+});
+
+it("releases the launch header if the relay stalls and ignores a late pin", async () => {
+  const app = coldLaunch();
+  app.launchShared();
+  Object.assign(app.status, { conn: "open", botsRead: true });
+  app.launchShared();
+  app.setTimeout.mock.calls[0][0]();
+  await Promise.resolve();
+  app.launchShared();
+  expect(app.render).toHaveBeenCalledTimes(1);
+  expect(app.sharedThread).toHaveBeenCalledTimes(1);
+  expect(app.go).not.toHaveBeenCalled();
 });
 
 it("never supersedes a deep link, including an explicit home link", () => {
@@ -117,6 +136,7 @@ it("stays in Chats on a missing pin, a lookup error or interaction during startu
     await Promise.resolve();
     await Promise.resolve();
     expect(app.go).not.toHaveBeenCalled();
+    expect(app.render).toHaveBeenCalledTimes(reason === "interaction" ? 0 : 1);
   }
 });
 

@@ -53,22 +53,34 @@ function go(s,replace=false){
 function show(s){go(path+'?sheet='+s,true)}
 function dismiss(){go(path,true)}
 function toast(s){const n=$('#notice');n.textContent=s;n.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>n.hidden=true,2300)}
-// A cold launch may resolve one saved pin. Any navigation or interaction wins.
+// A cold launch may resolve one saved pin. Keep its header interactive
+// while the bridge starts. Explicit navigation always wins over late replies.
 let launch=location.hash?'skip':'waiting'
-function cancelLaunch(){launch='skip'}
-function launchShared(){
- if(launch!=='waiting'||location.hash)return
- const status=L.store.getState()
- if(!status.botsRead||status.conn!=='open'||L.hermes()?.name!=='default')return
- launch='pending'
- void L.sharedThread().then(row=>{
-  if(launch!=='pending'||location.hash)return
-  launch='done'
-  if(row?.thread){L.pinnedId=row.thread;go('chat/default/'+row.thread,true)}
- }).catch(cancelLaunch)
+let launchTimer,launchSequence=0
+function cancelLaunch(){
+ clearTimeout(launchTimer);launchTimer=undefined
+ launch='skip';launchSequence++
 }
-for(const event of ['pointerdown','keydown','hashchange','wheel']){
- window.addEventListener(event,cancelLaunch,{once:true,capture:true})
+function launchFallback(){
+ cancelLaunch()
+ if(!location.hash)render()
+}
+function launchShared(){
+ if(location.hash){if(launch!=='skip')cancelLaunch();return}
+ if(launch!=='waiting')return
+ if(launchTimer===undefined)launchTimer=setTimeout(launchFallback,10000)
+ const status=L.store.getState()
+ if(!status.botsRead||status.conn!=='open')return
+ if(L.hermes()?.name!=='default')return cancelLaunch()
+ launch='pending'
+ const current=++launchSequence
+ void L.sharedThread().then(row=>{
+  if(current!==launchSequence||location.hash)return
+  if(!row?.thread||row.thread==='main')return launchFallback()
+  cancelLaunch()
+  L.pinnedId=row.thread
+  go('chat/default/'+row.thread,true)
+ }).catch(()=>{if(current===launchSequence)launchFallback()})
 }
 // Never pass a URL-supplied personal thread to the native store. Only the
 // row confirmed by the same-origin pin endpoint may become a writable chat.
@@ -78,6 +90,19 @@ function sharedRoute(bot,session){
 function render(){
  if(voiceRun&&voiceRun.hash!==location.hash)cancelVoice()
  launchShared()
+ if(launch==='waiting'||launch==='pending'){
+  if(base!=='opening'){
+   base='opening';path='';sheet=''
+   if(dlg.open){releaseNative?.();releaseNative=null;dlg.close()}
+   phone.classList.add('direct')
+   $('nav').hidden=true
+   page.setAttribute('aria-busy','true')
+   page.innerHTML=chatHeader('Retarded Hermes',true)
+   document.title='Retarded Hermes · omher'
+  }
+  return
+ }
+ page.removeAttribute('aria-busy')
  const prior=path
  const [target,args='']=location.hash.replace(/^#\/?/,'').split('?')
  path=target||'home';sheet=new URLSearchParams(args).get('sheet')||''
@@ -303,11 +328,11 @@ function fit(){
  field.style.height='44px';field.style.height=Math.max(44,field.scrollHeight)+'px'
  $('.send').disabled=!field.value.trim()&&!file
 }
-function chatHeader(top){
- const count=issues().length
- const menu=btn('sheet:drawer',ic('menu')+(count?'<span class="alertDot"></span>':''),'menuButton','Menu'+(count?', '+count+' needs attention':''))
+function chatHeader(top,opening=false){
+ const count=opening?0:issues().length
+ const menu=btn(opening?'goto:home':'sheet:drawer',ic('menu')+(count?'<span class="alertDot"></span>':''),'menuButton',opening?'Chats':'Menu'+(count?', '+count+' needs attention':''))
  const heading='<span class="conversationTitle ellip" style="text-align:center">'+E(top)+'</span>'
- return '<header class="header chat minimal">'+menu+heading+btn('sheet:model',ic('tune'),'','Model and reasoning')+'</header>'
+ return '<header class="header chat minimal">'+menu+heading+btn(opening?'goto:settings':'sheet:model',ic('tune'),'',opening?'Settings':'Model and reasoning')+'</header>'
 }
 function drawer(){
  const pending=issues().length

@@ -120,6 +120,7 @@ void main(){
 export function attachHorizon(host: HTMLElement, source?: string) {
   const canvas = document.createElement("canvas");
   canvas.className = "horizon";
+  canvas.style.visibility="hidden";
   canvas.setAttribute("aria-hidden", "true");
   host.querySelector("#sky")?.after(canvas);
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
@@ -161,7 +162,6 @@ export function attachHorizon(host: HTMLElement, source?: string) {
       ready=true;
 
       host.classList.toggle("full-sky",panoramic);
-      host.classList.add("reference-sky");
       elapsed=last=0;
       update();
     };
@@ -213,6 +213,7 @@ export function attachHorizon(host: HTMLElement, source?: string) {
     gl!.uniform2f(size,width,height);
     gl!.uniform1f(time,moving ? elapsed%8 : -1);
     gl!.drawArrays(gl!.TRIANGLES,0,3);
+    if(canvas.style.visibility && !gl!.isContextLost()) canvas.style.visibility="";
     if(moving && !hold) timer=window.setTimeout(()=>{ frame=requestAnimationFrame(update); },light?68:48);
   }
   const watch=new MutationObserver(update);
@@ -225,6 +226,6 @@ export function attachHorizon(host: HTMLElement, source?: string) {
   window.addEventListener("pagehide",()=>{clearTimeout(timer);cancelAnimationFrame(frame);last=0;});
   document.addEventListener("visibilitychange",update);
   reduce.addEventListener("change",update);
-  canvas.addEventListener("webglcontextlost",()=>{clearTimeout(timer);cancelAnimationFrame(frame);canvas.remove();host.classList.remove("reference-sky","full-sky")});
+  canvas.addEventListener("webglcontextlost",()=>{clearTimeout(timer);cancelAnimationFrame(frame);canvas.remove();host.classList.remove("full-sky")});
   update();
 }

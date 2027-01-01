@@ -192,7 +192,8 @@ html,body{letter-spacing:-.21px}
 
 body.paused .new,body.paused .tick{animation:none}
 @media(max-height:420px){.sheetHead{min-height:46px}.sheetFoot{padding-top:5px}.sheet{padding-bottom:calc(var(--bot) + 6px)}}
-html{background:var(--base)}
+html{background:#000}
+html.light{background:var(--base)}
 body{background:transparent}
 @media(min-width:601px) and (hover:hover) and (pointer:fine){html{background:#0e0a11}}
 
@@ -471,7 +472,20 @@ dialog {padding-inline:var(--safe-left) var(--safe-right)}
 :root:not(.light) #phone.direct .message {text-shadow:0 1px 4px #000,0 0 10px #0009}
 
 /* When using a private plate, leave its black level and original colors intact. */
-:root:not(.light) #phone.direct.reference-sky #sky {display:none}
+/* Black while decoding. Keep the approved still under the transparent
+   canvas for slow GPUs, failed context creation and context loss.
+   Match horizon.ts: cover, then zoom 1.10 about (442,820) on 899x1750. */
+:root:not(.light) #phone.direct.reference-sky #sky {
+  inset:50% auto auto 50%;
+  width:max(100%,calc(var(--height,100dvh) * 899 / 1750));
+  height:auto;aspect-ratio:899 / 1750;
+  transform:translate(-50%,-50%) scale(1.10);
+  transform-origin:49.16574% 46.85714%;
+  filter:none;
+  background:url('./assets/night-sky.png') center / cover no-repeat;
+}
+:root:not(.light) #phone.direct.reference-sky #sky::before,
+:root:not(.light) #phone.direct.reference-sky #sky::after {content:none}
 :root:not(.light) #phone.direct.reference-sky {background:#000;--chrome:#000;--surface:#000}
 :root:not(.light) #phone.direct.reference-sky #page {background:none}
 :root:not(.light) #phone.direct.reference-sky .horizon {opacity:1;top:45.51%}
