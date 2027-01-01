@@ -243,6 +243,19 @@ export function startLive(): void {
     chatOf,
     asks: () => selectAsks(store.getState()),
     ensureOpen,
+    async sharedThread() {
+      const bot = "default";
+      await store.actions.loadThreads(bot);
+      const rows = store.getState().threads[bot] ?? [];
+      const response = await fetch("/rose/shared-thread", {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(rows.map(row => row.thread)),
+      });
+      if (!response.ok) return null;
+      const index = await response.json();
+      return Number.isInteger(index) ? rows[index] ?? null : null;
+    },
     stepsOf,
     store,
     threadKey,

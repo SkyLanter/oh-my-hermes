@@ -51,3 +51,22 @@ it("jumps to the first actual failed step in the open log and tolerates a closed
   expect(step.scrollIntoView).toHaveBeenCalledOnce();
   expect(() => tap("failure", { dlg })).not.toThrow();
 });
+
+it("opens only the matched shared thread and ignores late navigation", async () => {
+  const location = { hash: "#home" };
+  const go = vi.fn();
+  const toast = vi.fn();
+  const sharedThread = vi.fn().mockResolvedValueOnce({thread: "local-a"})
+    .mockResolvedValueOnce(null).mockResolvedValueOnce({thread: "local-b"});
+  const view = { location, go, toast, L: {sharedThread} };
+  tap("openShared", view);
+  await Promise.resolve();
+  expect(go).toHaveBeenCalledWith("chat/default/local-a", false);
+  tap("openShared", view);
+  await Promise.resolve();
+  expect(toast).toHaveBeenCalledOnce();
+  tap("openShared", view);
+  location.hash = "#watch";
+  await Promise.resolve();
+  expect(go).toHaveBeenCalledOnce();
+});
