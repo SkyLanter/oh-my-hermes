@@ -473,13 +473,13 @@ dialog {padding-inline:var(--safe-left) var(--safe-right)}
 }
 :root:not(.light) #phone.direct .message {text-shadow:0 1px 4px #000,0 0 10px #0009}
 
-/* The full-frame plate already includes the selected 1.72x framing.
-   Adaptive resolution affects only the transparent lighting above it. */
+/* The video and instant still use the same full-height framing.
+   The keyboard clips both layers instead of scaling them. */
 :root:not(.light) #phone.direct.reference-sky #sky {
   inset:0 0 auto;
   height:calc(100% + var(--covered,0px));
   filter:none;
-  background:url('./assets/night-sky.png') center / cover no-repeat;
+  background:url('./assets/night-sky.jpg') center / cover no-repeat;
 }
 /* Only request the earlier artwork if the main image failed to load. */
 :root:not(.light) #phone.direct.reference-sky.sky-fallback #sky {
