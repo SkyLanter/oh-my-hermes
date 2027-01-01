@@ -1,3 +1,5 @@
+import nightSky from "./rose/assets/night-sky.png?url";
+import { attachHorizon } from "./rose/horizon";
 // Rose Tide phone redesign (Astra v1). The phone page draws Astra's prototype shell 1:1 and fills it with live omher
 // data from the same store the old phone page used. No sample data: every name, message, job and count comes from the
 // bridge or the fleet readers.
@@ -29,7 +31,7 @@ function loadScript(src: string): Promise<void> {
 
 document.documentElement.dataset.narrow = "true";
 document.body.innerHTML =
-  '<div id="phone"><div id="sky" aria-hidden="true"></div><main id="page"></main><nav aria-label="Main tabs"></nav>' +
+  '<div id="phone" class="direct reference-sky"><div id="sky" aria-hidden="true"></div><main id="page"></main><nav aria-label="Main tabs" hidden></nav>' +
   '<div id="notice" role="status" hidden></div><dialog aria-labelledby="sheetTitle"></dialog><input id="upload" type="file" hidden></div>';
 window.__ROSE_WING__ = wingUrl;
 
@@ -44,3 +46,4 @@ void getStore().actions.init();
 startLive();
 await loadScript(artUrl);
 await loadScript(protoUrl);
+attachHorizon(document.getElementById("phone")!,nightSky);

@@ -143,6 +143,9 @@ fn handle(mut c: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
     // forward to the live phone server
     let host = h.get("host").cloned().unwrap_or_default();
     let origin = h.get("origin").cloned();
+    // Ordinary responses are read to EOF. Ask for it on this one-use socket
+    // instead of waiting for the upstream's HTTP/1.1 keep-alive timeout.
+    let close_upstream = !h.contains_key("upgrade");
     let text = String::from_utf8_lossy(&head).to_string();
     let mut out = String::new();
     for (i, line) in text.trim_end_matches("\r\n\r\n").split("\r\n").enumerate() {
@@ -155,9 +158,15 @@ fn handle(mut c: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
             if k == "accept-encoding" && !upgrade {
                 continue;
             }
+            if k == "connection" && close_upstream {
+                continue;
+            }
         }
         out.push_str(line);
         out.push_str("\r\n");
+    }
+    if close_upstream {
+        out.push_str("Connection: close\r\n");
     }
     out.push_str("\r\n");
     let mut up = TcpStream::connect(&cfg.upstream)?;
@@ -215,6 +224,89 @@ fn handle(mut c: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod forwarding_tests {
+    use super::*;
+    use std::net::Shutdown;
+
+    // The fake upstream keeps the socket open unless explicitly asked to close.
+    // A read timeout catches the old wait for EOF without a fixed sleep.
+    fn exchange(fields: &str, response: &[u8]) -> String {
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cfg = Arc::new(Cfg {
+            listen: proxy.local_addr().unwrap().to_string(),
+            upstream: upstream.local_addr().unwrap().to_string(),
+            dist: PathBuf::from("unused-dist"),
+            live_origin: "http://upstream".into(),
+            reader_token: String::new(),
+            hermes_home: PathBuf::new(),
+            backup_dir: PathBuf::new(),
+            hermes_exe: String::new(),
+        });
+        let mut client = TcpStream::connect(&cfg.listen).unwrap();
+        let (socket, _) = proxy.accept().unwrap();
+        let worker = thread::spawn(move || handle(socket, cfg));
+        write!(client, "GET / HTTP/1.1\r\nHost: phone\r\n{fields}\r\n").unwrap();
+        let (mut server, _) = upstream.accept().unwrap();
+        let timeout = Some(Duration::from_secs(2));
+        server.set_read_timeout(timeout).unwrap();
+        client.set_read_timeout(timeout).unwrap();
+        let request = String::from_utf8(read_head(&mut server).unwrap().0).unwrap();
+        server.write_all(response).unwrap();
+        if request
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("Connection: close"))
+        {
+            server.shutdown(Shutdown::Write).unwrap();
+        }
+        let mut received = vec![0; response.len()];
+        let result = client.read_exact(&mut received);
+        drop(server);
+        drop(client);
+        let forwarded = worker.join().unwrap();
+        result.expect("the response must arrive before the upstream keep-alive expires");
+        forwarded.unwrap();
+        assert_eq!(received, response);
+        request
+    }
+
+    const HTML: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nok";
+
+    #[test]
+    fn http11_without_connection_gets_close() {
+        assert_eq!(
+            exchange("", HTML),
+            "GET / HTTP/1.1\r\nHost: phone\r\nConnection: close\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn replaces_all_connection_fields_and_returns_html_promptly() {
+        let fields = "Connection: keep-alive\r\nX-Trace: 42\r\n\
+                      cOnNeCtIoN: keep-alive, TE\r\nAccept-Encoding: gzip\r\n";
+        assert_eq!(
+            exchange(fields, HTML),
+            "GET / HTTP/1.1\r\nHost: phone\r\nX-Trace: 42\r\nConnection: close\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn websocket_upgrade_keeps_the_tunnel_open() {
+        let fields = "Connection: keep-alive, Upgrade\r\nUpgrade: WebSocket\r\n\
+                      Origin: http://phone\r\n";
+        let switching = b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n\
+                          Upgrade: websocket\r\n\r\n";
+        assert_eq!(
+            exchange(fields, switching),
+            format!(
+                "GET / HTTP/1.1\r\nHost: phone\r\n{}\r\n",
+                fields.replace("http://phone", "http://upstream")
+            )
+        );
+    }
+}
+
 fn dechunk(b: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -232,28 +324,74 @@ fn dechunk(b: &[u8]) -> Vec<u8> {
 }
 
 /// Replace the live page's phone script and stylesheet with the test build's.
+// The entry file commits a complete release. Directory enumeration may
+// return older hashed assets kept for existing clients in any order.
+fn entry_pair(entry: &str) -> Option<(&str, &str)> {
+    fn name<'a>(entry: &'a str, attr: &str, suffix: &str) -> Option<&'a str> {
+        let mut found = entry.split(attr).skip(1);
+        let value = found.next()?.split_once('"')?.0;
+        let hash = value.strip_suffix(suffix)?;
+        if found.next().is_some() || hash.is_empty() || hash.len() > 128 ||
+            !hash.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')) {
+            return None;
+        }
+        Some(value)
+    }
+    Some((name(entry, "src=\"/assets/phone-", ".js")?,
+          name(entry, "href=\"/assets/phone-", ".css")?))
+}
+
 fn swap_assets(html: &str, dist: &Path) -> String {
-    let mut js = None;
-    let mut css = None;
-    if let Ok(rd) = fs::read_dir(dist.join("assets")) {
-        for e in rd.flatten() {
-            let n = e.file_name().to_string_lossy().to_string();
-            if n.starts_with("phone-") && n.ends_with(".js") {
-                js = Some(n.clone());
-            }
-            if n.starts_with("phone-") && n.ends_with(".css") {
-                css = Some(n);
-            }
+    let Ok(entry) = fs::read_to_string(dist.join("phone.html")) else { return html.into() };
+    let Some((js, css)) = entry_pair(&entry) else { return html.into() };
+    let Ok(folder) = dist.join("assets").canonicalize() else { return html.into() };
+    if ![js, css].into_iter().all(|part| {
+        let p = folder.join(format!("phone-{part}"));
+        fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0)
+    }) { return html.into() }
+    let out = replace_attr(html, "src=\"/assets/phone-", ".js\"", &format!("src=\"/assets/phone-{js}\""));
+    let out = replace_attr(&out, "href=\"/assets/phone-", ".css\"", &format!("href=\"/assets/phone-{css}\""));
+    if entry_pair(&out) == Some((js,css)) { out } else { html.into() }
+}
+
+#[cfg(test)]
+mod entry_tests {
+    use super::*;
+    const PAGE: &str = r#"<script src="/assets/phone-A_v2.js"></script><link href="/assets/phone-X-7.css">"#;
+
+    #[test]
+    fn reads_only_an_unambiguous_pair_of_local_entry_names() {
+        assert_eq!(entry_pair(PAGE), Some(("A_v2.js","X-7.css")));
+        for bad in [PAGE.repeat(2), PAGE.replace("A_v2", "../other"),
+                    PAGE.replace("X-7", ""), PAGE.replace(".js", ".js?query")] {
+            assert!(entry_pair(&bad).is_none());
         }
     }
-    let mut out = html.to_string();
-    if let Some(js) = js {
-        out = replace_attr(&out, "src=\"/assets/phone-", ".js\"", &format!("src=\"/assets/{}\"", js));
+
+    #[test]
+    fn a_retained_release_cannot_win_and_partial_releases_do_not_mix() {
+        let root = std::env::temp_dir().join(format!("rose-bootstrap-{}-{:?}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&root).unwrap();
+        let assets = root.join("assets");
+        fs::create_dir(&assets).unwrap();
+        let original = PAGE.replace("A_v2", "old").replace("X-7", "old");
+        fs::write(root.join("phone.html"), PAGE).unwrap();
+        for n in ["phone-z-old.js","phone-z-old.css","phone-A_v2.js"] {
+            fs::write(assets.join(n), "asset").unwrap();
+        }
+        assert_eq!(swap_assets(&original,&root), original);
+        fs::write(assets.join("phone-X-7.css"), "asset").unwrap();
+        assert_eq!(swap_assets(&original,&root), PAGE);
+        let absent = original.replace("href=", "alt=");
+        assert_eq!(swap_assets(&absent,&root), absent);
+        for n in ["phone-z-old.js","phone-z-old.css","phone-A_v2.js","phone-X-7.css"] {
+            fs::remove_file(assets.join(n)).unwrap();
+        }
+        fs::remove_file(root.join("phone.html")).unwrap();
+        fs::remove_dir(assets).unwrap();
+        fs::remove_dir(root).unwrap();
     }
-    if let Some(css) = css {
-        out = replace_attr(&out, "href=\"/assets/phone-", ".css\"", &format!("href=\"/assets/{}\"", css));
-    }
-    out
 }
 
 fn replace_attr(html: &str, start: &str, end: &str, with: &str) -> String {
@@ -437,9 +575,45 @@ fn b64_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+// Never serve a private session ID. Locate it among the default bot's
+// already-listed thread IDs and return only the index into that request.
+fn shared_index(pin:&str, ids:&[String]) -> Option<usize> {
+    let hex=pin.trim().strip_prefix("local-")?;
+    if hex.len()!=64 || !hex.bytes().all(|b|b.is_ascii_hexdigit()) || ids.len()>128 {return None}
+    let mut matches=ids.iter().enumerate().filter(|(_,id)|id.as_str()==pin.trim());
+    let (index,_) = matches.next()?;
+    matches.next().is_none().then_some(index)
+}
+
+#[test]
+fn shared_index_never_guesses_or_returns_a_duplicate(){
+    let pin=format!("local-{}", "a".repeat(64));
+    let ids=vec!["other".into(),pin.clone()];
+    assert_eq!(shared_index(&pin,&ids),Some(1));
+    assert_eq!(shared_index(&pin,&ids[..1]),None);
+    assert_eq!(shared_index("",&ids),None);
+    assert_eq!(shared_index("other",&ids),None);
+    assert_eq!(shared_index(&pin,&[pin.clone(),pin.clone()]),None);
+}
+
 fn rose_route(c: &mut TcpStream, method: &str, path: &str, h: &HashMap<String, String>, mut rest: Vec<u8>, cfg: &Cfg) -> std::io::Result<()> {
     let pure = path.split('?').next().unwrap_or("");
     match (method, pure) {
+        ("POST", "/rose/shared-thread") => {
+            if h.get("origin")!=Some(&cfg.live_origin) || h.get("content-type").map(String::as_str)!=Some("application/json") {
+                return respond(c,403,"application/json",b"null");
+            }
+            let Some(len)=h.get("content-length").and_then(|s|s.parse::<usize>().ok()).filter(|len|(2..=16384).contains(len)) else {
+                return respond(c,400,"application/json",b"null");
+            };
+            let received=rest.len().min(len);
+            rest.resize(len,0);
+            c.read_exact(&mut rest[received..])?;
+            let ids:Vec<String>=serde_json::from_slice(&rest).unwrap_or_default();
+            let selected=cfg.hermes_home.parent().and_then(|d|fs::read_to_string(d.join("main-thread.txt")).ok())
+                .and_then(|pin|shared_index(&pin,&ids));
+            respond(c,200,"application/json",json!(selected).to_string().as_bytes())
+        }
         ("GET", "/rose/fleet") => {
             let v = fleet(cfg);
             respond(c, 200, "application/json", v.to_string().as_bytes())

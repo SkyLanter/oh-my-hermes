@@ -1,9 +1,11 @@
 // Live data for the Rose Tide phone page. Reads the omher store (bridge over the phone relay) and the fleet feed
 // served by the Rust phone helper. Nothing here invents data.
+import { phonePage, remoteOnly } from "../../app/remote";
 import { getStore, selectAsks, selectSidebarBots } from "../../state/store";
 import type { ChatItem, Step } from "../../state/store";
 import { threadKey } from "../../threads/types";
 import { chipsFor } from "../../chat/parts/Attach";
+import { sharedIndex } from "./sharedIndex";
 
 type AnyRec = Record<string, unknown>;
 
@@ -150,6 +152,7 @@ const plain = (t: string) =>
 
 export function startLive(): void {
   const store = getStore();
+  store.actions.phonePin(null);
   const opened = new Set<string>();
 
   const bots = () => selectSidebarBots(store.getState());
@@ -241,8 +244,20 @@ export function startLive(): void {
     machineOf,
     fleet: () => fleet,
     chatOf,
+    loadNative: () => import('./native'),
+    phonePage,
+    remoteOnly,
     asks: () => selectAsks(store.getState()),
     ensureOpen,
+    async sharedThread() {
+      const bot = "default";
+      await store.actions.loadThreads(bot);
+      const rows = store.getState().threads[bot] ?? [];
+      const index = await sharedIndex(rows.map(row => row.thread));
+      const matched = index === null ? null : rows[index] ?? null;
+      if (matched) store.actions.phonePin(matched.thread);
+      return matched;
+    },
     stepsOf,
     store,
     threadKey,
@@ -263,5 +278,12 @@ export function startLive(): void {
   (window as unknown as { ROSE: typeof ROSE }).ROSE = ROSE;
   void pollFleet();
   setInterval(() => void pollFleet(), 4000);
+  const sync = (force: boolean) => {
+    if (!document.hidden && navigator.onLine) void store.actions.refreshPhonePin(force);
+  };
+  setInterval(() => sync(false), 6000);
+  document.addEventListener("visibilitychange", () => sync(true));
+  window.addEventListener("pageshow", () => sync(true));
+  window.addEventListener("online", () => sync(true));
   store.subscribe(() => ROSE.refresh());
 }

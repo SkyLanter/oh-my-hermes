@@ -14,19 +14,16 @@ const entry=(act,icon,name,value)=>btn(act,ic(icon)+row(name)+(value?'<small>'+v
 const header=(title,extra='')=>'<header class="header"><h1>'+title+'</h1>'+extra+'</header>'
 const escName={h:'Retarded Hermes',dot:'Dot',s2:'Slave 2',s3:'Slave 3',s4:'Slave 4',r2:'Reviewer · Slave 2',r3:'Reviewer · Slave 3',r4:'Reviewer · Slave 4'}
 const tabs=[['home','chats','Chats'],['fleet','layers','Fleet'],['needs','bell','Needs you'],['settings','tune','Settings']]
-const models=[['DeepSeek V4.1 Flash 1214','DeepSeek']]
-const voices=['Dictate a message','Voice conversation','Live voice']
 let cache={}
 try{cache=JSON.parse(localStorage.getItem('omher-phone-1')||'{}')||{}}catch{}
 if(new URLSearchParams(location.search).has('still'))cache={}
-const state=Object.assign({language:'English',medium:'Medium',theme:'Dark',motion:true,alerts:true,approvals:true,questions:true,errors:true,finished:false,models:{},efforts:{},voice:1,drafts:{},extra:[],lines:{},resolved:[],expanded:{218:true,'218-2':true},search:false},cache)
+const state=Object.assign({language:'English',medium:'Medium',theme:'Dark',motion:true,alerts:true,approvals:true,questions:true,errors:true,finished:false,drafts:{},extra:[],lines:{},resolved:[],expanded:{218:true,'218-2':true},search:false},cache)
 const save=()=>{if(sample)return;try{localStorage.setItem('omher-phone-1',JSON.stringify(state))}catch{}}
 const phone=$('#phone'),dlg=$('dialog'),page=$('#page')
 phone.insertAdjacentHTML('afterbegin',companions())
-let path='',parts=[],base='',sheet='',thread='',id='',chatKey='',homeFilter='All',q='',provider='All',modelQ='',jobFilter='All',tick=0,scrolls={},file=null,toastTimer,following=true,playing=false
+let path='',parts=[],base='',sheet='',thread='',id='',chatKey='',homeFilter='All',q='',jobFilter='All',scrolls={},file=null,toastTimer,following=true,playing=false
 const sample=new URLSearchParams(location.search).has('still')
 if(sample)document.body.classList.add('still')
-if(sample&&new URLSearchParams(location.search).has('draft'))state.drafts['h/main']='How can we restore the collection script on NUC 1?'
 // Layout and persistent preferences
 function syncSettings(){
  const light=state.theme==='Light'||state.theme==='System'&&matchMedia('(prefers-color-scheme:light)').matches
@@ -38,12 +35,14 @@ function viewport(){
  const v=window.visualViewport
  if(!v||v.scale!==1)return
  document.documentElement.style.setProperty('--height',v.height+'px')
- if(innerWidth<601){document.body.style.height=v.height+'px';document.body.style.transform='translateY('+v.offsetTop+'px)';dlg.style.height=v.height+'px';dlg.style.top=v.offsetTop+'px'}
- else {document.body.style.cssText='';dlg.style.cssText=''}
+ // A translated ancestor also composites the title. Position the page and
+ // the top-layer dialog separately and keep their offset on whole pixels.
+ document.documentElement.style.setProperty('--offset',Math.round(v.offsetTop)+'px')
  if(following&&$('.stream'))toEnd()
 }
 window.visualViewport?.addEventListener('resize',viewport)
 window.visualViewport?.addEventListener('scroll',viewport)
+window.addEventListener('pageshow',viewport)
 document.addEventListener('visibilitychange',syncSettings)
 // Hash routes work from both a local file and a static server.
 function go(s,replace=false){
@@ -54,20 +53,78 @@ function go(s,replace=false){
 function show(s){go(path+'?sheet='+s,true)}
 function dismiss(){go(path,true)}
 function toast(s){const n=$('#notice');n.textContent=s;n.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>n.hidden=true,2300)}
+// A cold launch may resolve one saved pin. Keep its header interactive
+// while the bridge starts. Explicit navigation always wins over late replies.
+let launch=location.hash?'skip':'waiting'
+let launchTimer,launchSequence=0
+function cancelLaunch(){
+ clearTimeout(launchTimer);launchTimer=undefined
+ launch='skip';launchSequence++
+}
+function launchFallback(){
+ cancelLaunch()
+ if(!location.hash)render()
+}
+function launchShared(){
+ if(location.hash){if(launch!=='skip')cancelLaunch();return}
+ if(launch!=='waiting')return
+ if(launchTimer===undefined)launchTimer=setTimeout(launchFallback,10000)
+ const status=L.store.getState()
+ if(!status.botsRead||status.conn!=='open')return
+ if(L.hermes()?.name!=='default')return cancelLaunch()
+ launch='pending'
+ const current=++launchSequence
+ void L.sharedThread().then(row=>{
+  if(current!==launchSequence||location.hash)return
+  if(!row?.thread||row.thread==='main')return launchFallback()
+  cancelLaunch()
+  L.pinnedId=row.thread
+  go('chat/default/'+row.thread,true)
+ }).catch(()=>{if(current===launchSequence)launchFallback()})
+}
+// Never pass a URL-supplied personal thread to the native store. Only the
+// row confirmed by the same-origin pin endpoint may become a writable chat.
+function sharedRoute(bot,session){
+ return bot==='default'&&!!L.pinnedId&&session===L.pinnedId&&session!=='main'
+}
 function render(){
+ if(voiceRun&&voiceRun.hash!==location.hash)cancelVoice()
+ launchShared()
+ if(launch==='waiting'||launch==='pending'){
+  if(base!=='opening'){
+   base='opening';path='';sheet=''
+   if(dlg.open){releaseNative?.();releaseNative=null;dlg.close()}
+   phone.classList.add('direct')
+   $('nav').hidden=true
+   page.setAttribute('aria-busy','true')
+   page.innerHTML=chatHeader('Retarded Hermes',true)
+   document.title='Retarded Hermes · omher'
+  }
+  return
+ }
+ page.removeAttribute('aria-busy')
  const prior=path
  const [target,args='']=location.hash.replace(/^#\/?/,'').split('?')
  path=target||'home';sheet=new URLSearchParams(args).get('sheet')||''
  parts=path.split('/');base=parts[0];id=parts[1]||'h';thread=parts[2]||'main'
  if(!['home','fleet','watch','chat','needs','settings','profile'].includes(base)){go('home',true);return}
+ if((base==='chat'&&(!sharedRoute(id,thread)||parts.length!==3))||
+    (base==='watch'&&(id==='default'||id.startsWith('fleet:nuc1:')))){
+  if(L.pinnedId)return go('chat/default/'+L.pinnedId,true)
+  history.replaceState(null,'',location.pathname+location.search)
+  launch='waiting';return render()
+ }
  if(['watch','chat'].includes(base)&&L.store.getState().botsRead&&!L.known(id)){go('home',true);return}
- if(base==='watch'&&L.writable(id)){go('chat/'+id+'/'+thread,true);return}
- if(base==='chat'&&L.store.getState().botsRead&&!L.writable(id)){go('watch/'+id,true);return}
+ if(base==='watch'&&L.writable(id)){go('home',true);return}
+ if(base==='chat'&&L.store.getState().botsRead&&!L.writable(id)){go('home',true);return}
  if(parts.length>4||parts[3]&&!/^[a-zA-Z0-9_.-]+$/.test(parts[3])||!/^[a-zA-Z0-9_.:-]+$/.test(thread)){go('home',true);return}
  chatKey=id+'/'+thread
  if(prior!==path){if($('.scroll'))scrolls[prior]=$('.scroll').scrollTop;if(playing){speechSynthesis.cancel();playing=false}file=null}
- const hold=dlg.open&&!!sheet&&prior===path
- if(dlg.open&&!hold)dlg.close()
+ phone.classList.toggle('direct',base==='chat')
+ dlg.classList.toggle('drawer',sheet==='drawer'&&base==='chat')
+ const hold=dlg.open&&!!sheet&&prior===path&&dlg.dataset.sheet===sheet
+ dlg.dataset.sheet=sheet
+ if(dlg.open&&!hold){releaseNative?.();releaseNative=null;dlg.close()}
  if(true){
   const pos=prior===path?$('.scroll')?.scrollTop:scrolls[path]
   page.innerHTML=base==='home'?home():base==='fleet'?fleet():base==='needs'?inbox():base==='settings'?settings():base==='profile'?profilePage():chat()
@@ -79,10 +136,12 @@ function render(){
   }
  }
  navigation()
- if(sheet&&(!hold||sheet==='threads'))showSheet()
+ if(sheet&&!hold)showSheet()
  document.title=(base==='chat'||base==='watch'?L.name(id):base==='profile'?'Profile':tabs.find(t=>t[0]===base)?.[2]||'Chats')+' · omher'
 }
 function navigation(){
+ $('nav').hidden=base==='chat'
+ if(base==='chat')return
  const current=base==='chat'?'home':base==='watch'?(parts[3]||thread.startsWith('job')?'fleet':'home'):base
  const count=issues().length
  $('nav').innerHTML=tabs.map(([key,icon,name])=>'<a href="#/'+key+'" '+(current===key?'aria-current="page"':'')+'>'+ic(icon)+name+(key==='needs'&&count?'<em>'+count+'</em>':'')+'</a>').join('')
@@ -142,12 +201,14 @@ function homeList(){
  const matches=s=>!q||s.toLowerCase().includes(q.toLowerCase())
  let h=''
  const head=L.hermes()
- if(head&&homeFilter!=='Reviewers'&&!(homeFilter==='Offline'&&botOnline(head))&&!(homeFilter==='Working'&&!botOnline(head))){
-  const text=lastText(head)
-  if(matches(head.display_name+' '+text)){
+ if(head?.name==='default'&&homeFilter!=='Reviewers'&&!(homeFilter==='Offline'&&botOnline(head))&&!(homeFilter==='Working'&&!botOnline(head))){
+  const pinned=head.name==='default'
+  const name=pinned?'Retarded Hermes':head.display_name
+  const text=pinned?'':lastText(head)
+  if(matches(name+' '+text)){
    const bold=text.split(/(?<=[.!?])\s/)[0].slice(0,90)
    const rest=text.slice(bold.length).trim()
-   h+=btn('goto:chat/'+head.name+'/main','<div class="row">'+avatarFor(head.name,botOnline(head))+'<div class="grow"><strong>'+E(head.display_name)+'</strong><div class="smallBadge rose">'+ic('pin')+'Pinned · '+E(machineLabel(head))+'</div></div><time>'+E(lastTime(head))+'</time></div>'+(text?'<p class="clamp">'+(bold?'<b>'+E(bold)+'</b> ':'')+E(rest.slice(0,220))+'</p>':'<p class="muted">No messages yet.</p>'),'featured')
+   h+=btn('openShared','<div class="row">'+avatarFor(head.name,botOnline(head))+'<div class="grow"><strong>'+E(name)+'</strong><div class="smallBadge rose">'+ic('pin')+'Pinned · '+E(machineLabel(head))+'</div></div><time>'+E(head.name==='default'?'':lastTime(head))+'</time></div>'+(text?'<p class="clamp">'+(bold?'<b>'+E(bold)+'</b> ':'')+E(rest.slice(0,220))+'</p>':pinned?'':'<p class="muted">No messages yet.</p>'),'featured')
   }
  }
  const dot=all.find(b=>L.kindOf(b.name)==='dot')
@@ -197,35 +258,17 @@ function homeList(){
  return h||'<div class="empty">'+ic('search')+'<h2>No matching chats</h2>'+btn('clear','Show all chats','outline')+'</div>'
 }
 // Writable destination: the Retarded Hermes chat. Other bots and fleet sessions are watch only.
-const chatBot=()=>id
-const chatThread=()=>thread==='main'?null:thread
-const chatKeyOf=()=>thread==='main'?id:L.threadKey(id,thread)
-const threadList=()=>{
- const rows=L.store.getState().threads[id]||[]
- const main={id:'main',name:'Main chat',preview:L.plain(lastOf(id)||'').slice(0,90),time:''}
- const listed=[main,...rows.map(r=>({id:r.thread,name:r.title||'Thread',preview:L.plain(r.preview||''),time:L.clock(r.last||r.started_at),running:r.running}))]
- if(rows.length)return listed
- const feed=L.fleet().feed
- const nuc=feed&&feed.machines.find(m=>m.id==='nuc1')
- const sessions=(nuc&&nuc.sessions||[]).filter(s=>s.source==='local'&&s.title).sort((a,b)=>(b.updated||0)-(a.updated||0)).slice(0,12)
- return listed.concat(sessions.map(s=>({id:'sess:'+s.id,name:s.title,preview:L.plain(s.preview||'').slice(0,90),time:L.clock(s.updated),session:true})))
-}
-function lastOf(bot){
- const c=L.chatOf(bot);const items=c?.items||[]
- for(let i=items.length-1;i>=0;i--){if(items[i].kind==='assistant')return items[i].text}
- return ''
-}
-const selectedModel=()=>{
- const c=L.chatOf(chatKeyOf())||L.chatOf(id)
- const name=c?.model||L.bots().find(b=>b.name===id)?.model||'DeepSeek V4.1 Flash 1214'
- return [prettyModel(name), c?.provider||'']
-}
-function prettyModel(m){
- if(/1214/.test(m))return 'DeepSeek V4.1 Flash 1214'
- return m||'DeepSeek V4.1 Flash 1214'
-}
+const chatThread=()=>thread
+const chatKeyOf=()=>L.threadKey(id,thread)
 const group=(inner,cls='')=>'<div class="message '+cls+'">'+inner+'</div>'
 function reply(text,name,time,liveId=null){
+ if(base==='chat'){
+  return group('<div class="body">'+text+'</div><div class="actions">'+
+   btn('copy',ic('copy'),'','Copy reply')+
+   btn('listen',ic('volume'),'','Listen to reply')+
+   btn('message',ic('more'),'','More message actions')+
+   '<time>'+E(time)+'</time></div>')
+ }
  return group('<div class="msghead">'+avatarFor(name)+'<span class="grow">'+E(L.name(name))+'</span><time>'+E(time)+'</time></div><div class="body"'+(liveId==null?'':' data-live="'+liveId+'"')+'>'+text+'</div><div class="actions">'+btn('copy',ic('copy')+'Copy')+btn('listen',ic('volume')+'Listen')+btn('message',ic('more'),'more','More message actions')+'</div>')
 }
 function workSummary(key){
@@ -270,10 +313,14 @@ function transcript(){
  return html
 }
 function composer(){
- const model=selectedModel()
- const key=chatKeyOf()
  const draftText=state.drafts[chatKey]??''
- return '<form class="compose">'+(file?'<div id="clip"><span class="grow ellip">'+E(file.name)+'</span>'+btn('remove',ic('close'),'','Remove attachment')+'</div>':'')+'<textarea rows="1" maxlength="4000" id="input" autocomplete="off" aria-label="Message '+E(L.name(id))+'" placeholder="Message '+E(L.name(id))+'…">'+E(draftText)+'</textarea><div class="flexbar">'+btn('sheet:attach',ic('plus'),'','Attach')+btn('sheet:model',(/deepseek/i.test(model[0]+model[1])?Art.model:ic('stars'))+E(model[0])+ic('down'),'model',model[0])+btn('sheet:voice',ic('mic'),'','Voice options')+btn('send',ic('send'),'send','Send message')+'</div></form>'
+ const clip=file?'<div id="clip"><span class="grow ellip">'+E(file.name)+'</span>'+btn('remove',ic('close'),'','Remove attachment')+'</div>':''
+ return '<form class="compose">'+clip+
+  btn('sheet:attach',ic('plus'),'','Attach')+
+  '<textarea rows="1" maxlength="4000" id="input" autocomplete="off" aria-label="Message '+E(L.name(id))+'" placeholder="Message Hermes">'+E(draftText)+'</textarea>'+
+  btn('sheet:model','','providerButton','Provider, model and reasoning')+
+  btn('sheet:voice',ic('mic'),'','Dictate a message')+
+  btn('send',ic('send'),'send','Send message')+'</form>'
 }
 function fit(){
  const field=$('#input')
@@ -281,15 +328,151 @@ function fit(){
  field.style.height='44px';field.style.height=Math.max(44,field.scrollHeight)+'px'
  $('.send').disabled=!field.value.trim()&&!file
 }
+function chatHeader(top,opening=false){
+ const count=opening?0:issues().length
+ const menu=btn(opening?'goto:home':'sheet:drawer',ic('menu')+(count?'<span class="alertDot"></span>':''),'menuButton',opening?'Chats':'Menu'+(count?', '+count+' needs attention':''))
+ const heading='<span class="conversationTitle ellip" style="text-align:center">'+E(top)+'</span>'
+ return '<header class="header chat minimal">'+menu+heading+btn(opening?'goto:settings':'sheet:model',ic('tune'),'',opening?'Settings':'Model and reasoning')+'</header>'
+}
+function drawer(){
+ const pending=issues().length
+ const command=(act,icon,label,value='')=>btn(act,ic(icon)+'<span class="ellip">'+E(label)+'</span>'+(value?'<small>'+E(value)+'</small>':''),'drawerRow')
+ return [
+  command('openShared','pin','Retarded Hermes'),
+  command('goto:home','agents','Agents & reviewers'),
+  command('goto:fleet','layers','Fleet Watch'),
+  command('goto:needs','bell','Approvals & questions',pending?String(pending):''),
+  command('sheet:usage','usage','Usage'),
+  command('goto:settings','tune','Settings'),
+  title('Conversation'),
+  command('sheet:model','stars','Model & reasoning'),
+  command('sheet:history','search','Find in chat'),
+  command('sheet:work','activity','Work log'),
+  command('sheet:attach','file','Files & photos'),
+  command('sheet:voice','mic','Dictation'),
+  title('Tools'),
+  command('sheet:skills','bolt','Skills'),
+  command('sheet:commands','terminal','Commands'),
+  command('sheet:plugins','plugins','Plugins'),
+ ].join('')
+}
+function usageBody(data){
+ const output=[]
+ const meter=(label,value)=>'<div class="row usageRow">'+row(E(label))+'<b>'+E(value)+'</b></div>'
+ for(const provider of data.providers||[]){
+  const windows=provider.windows||[]
+  output.push(title(E(provider.id)))
+  if(!windows.length)output.push(meter('Status',provider.state||'Unavailable'))
+  for(const w of windows){
+   const stale=w.stale||provider.state==='stale'||(w.resets_at&&w.resets_at*1000<=Date.now())
+   const value=stale?'Awaiting update':Number.isFinite(w.used_percent)?w.used_percent+'% used':w.limited?'Limited':'No reading'
+   output.push(meter(w.label,value))
+  }
+ }
+ for(const api of data.api_providers||[]){
+  output.push(title(E(api.provider)))
+  for(const [name,v] of [['Today',api.day],['This month',api.month]]){
+   if(Number.isFinite(v?.calls))output.push(meter(name,v.calls+' calls'))
+  }
+ }
+ return output.join('')||'<p>No usage records available.</p>'
+}
+// Read only what the current phone relay already lists. Picks become drafts.
+function draftShortcut(value,command){
+ if(!sharedRoute(id,thread)||base!=='chat')return
+ const existing=state.drafts[chatKey]||''
+ if(command&&(existing.trim()||file))return 'Finish the current draft before starting a command.'
+ const next=value+' '+existing
+ if(next.length>4000)return 'This draft is too long for the shortcut.'
+ state.drafts[chatKey]=next
+ save();dismiss()
+ const input=$('#input')
+ input.focus();input.setSelectionRange(value.length+1,value.length+1)
+}
+async function shortcuts(kind){
+ const names={skills:'Skills',commands:'Commands',plugins:'Plugins'}
+ const plugins=kind==='plugins'
+ const command=kind==='commands'
+ sheetFrame(names[kind],search('quickSearch','','Search '+names[kind].toLowerCase())+
+  '<p class="muted" id="quickHint" role="status">Checking available items…</p><div id="quickRows"></div>')
+ const target=$('#quickRows'),hint=$('#quickHint'),field=$('#quickSearch')
+ try{
+  const a=L.store.actions
+  const entries=plugins?await a.pluginsList(id):command?await a.slashCommands(id,true):await a.skills(id,true)
+  if(!target.isConnected)return
+  const draw=()=>{
+   const q=field.value.trim().toLowerCase()
+   target.replaceChildren()
+   for(const item of entries){
+    const name=String(item.name||'')
+    if(!name||!(name+' '+(item.description||'')).toLowerCase().includes(q))continue
+    const value=plugins?name:(command?'/':'$')+name.replace(/^[/\x24]/,'')
+    if(!plugins&&!/^[/\x24][a-z0-9._:-]+$/i.test(value))continue
+    const el=document.createElement(plugins?'div':'button')
+    el.className='choice'
+    el.innerHTML=row('<b>'+E(value)+'</b>',E(item.description||item.hint||''))+
+      (plugins?'<small>'+(item.enabled?'Enabled':'Disabled')+'</small>':ic('plus'))
+    if(!plugins)el.onclick=()=>{
+     const problem=draftShortcut(value,command)
+     if(problem)hint.textContent=problem
+    }
+    target.append(el)
+   }
+   hint.textContent=!entries.length?'No items returned by this connection.':!target.childElementCount?'No matches.':plugins?'Installed on the connected bot.':'Choose a shortcut to add it to your draft.'
+  }
+  field.oninput=draw
+  draw()
+ }catch{hint.textContent='The list could not be loaded. Reopen to retry.'}
+}
+function historySheet(){
+ const items=(L.chatOf(chatKeyOf())?.items||[]).filter(it=>it.kind==='assistant'||it.kind==='user')
+ sheetFrame('Find in chat',search('quickSearch','','Search this conversation')+'<div id="quickRows"></div>')
+ const field=$('#quickSearch'),target=$('#quickRows')
+ const draw=()=>{
+  const q=field.value.trim().toLowerCase()
+  target.replaceChildren()
+  for(let n=items.length-1;n>=0;n--){
+   const item=items[n],text=L.plain(item.text||'')
+   if(!text.toLowerCase().includes(q))continue
+   const el=document.createElement('button')
+   el.className='choice'
+   el.innerHTML=row(item.kind==='assistant'?'Retarded Hermes':'You',E(text.slice(0,140)))+'<time>'+E(L.clock(item.ts))+'</time>'
+   el.onclick=()=>{
+    dismiss()
+    const current=(L.chatOf(chatKeyOf())?.items||[]).filter(it=>it.kind==='assistant'||it.kind==='user')
+    const at=current.findIndex(x=>x===item||!!item.id&&x.id===item.id)
+    const bubble=document.querySelectorAll('.stream > .bubble,.stream > .message:has(.actions)')[at]
+    if(!bubble)return toast('This message is no longer loaded.')
+    bubble.scrollIntoView({block:'center'});checkFollow()
+   }
+   target.append(el)
+  }
+  if(!target.childElementCount)target.textContent=q?'No matches.':'No messages loaded.'
+ }
+ field.oninput=draw;draw()
+}
+function usageSheet(){
+ if(L.phonePage?.()){
+  const busy=!!(state.drafts[chatKey]?.trim()||file)
+  return sheetFrame('Usage',busy?'<p>Finish the current draft to prepare a usage request.</p>':
+   '<p>The phone relay supports a usage request in the conversation. Review the command before sending.</p>',
+   busy?btn('dismiss','Back to chat','primary'):btn('draftUsage','Draft /usage','primary'))
+ }
+ sheetFrame('Usage','<section id="usageStatus" aria-live="polite">Checking usage…</section>')
+ const target=$('#usageStatus')
+ void L.store.actions.usage().then(data=>{
+  target.innerHTML=usageBody(data)
+ }).catch(()=>{target.textContent='Usage unavailable. Check your connection and try again.'})
+}
 function chat(){
  const direct=base==='chat'
  const b=L.bots().find(x=>x.name===id)
  const m=b?L.machineOf(b.name):null
  const off=!!b&&!direct&&!botOnline(b)
  const agent=parts[3]
- const top=direct?(threadList().find(t=>t.id===thread)?.name||'Main chat'):agent?'Subagent '+agent:'Watch only'
+ const top=direct?'Retarded Hermes':agent?'Subagent '+agent:'Watch only'
  const back=thread.startsWith('job')||base==='watch'&&thread.startsWith('job')?'fleet':'home'
- const head='<header class="header chat">'+btn('goto:'+back,ic('left'),'','Back')+avatarFor(id,!off)+row('<strong>'+E(L.name(id))+'</strong>',E(top))+(direct?btn('sheet:threads','Threads','threads'):btn('sheet:work',ic('activity'),'','Open work log'))+'</header>'
+ const head=direct?chatHeader(top):'<header class="header chat">'+btn('goto:'+back,ic('left'),'','Back')+avatarFor(id,!off)+row('<strong>'+E(L.name(id))+'</strong>',E(top))+btn('sheet:work',ic('activity'),'','Open work log')+'</header>'
  if(off){
   const seen=m?.updated?L.ago(m.updated):''
   return head+'<div class="scroll"><div class="empty">'+ic('offline')+'<h2>'+E(L.name(id))+' is offline</h2><p>'+(seen?'Last seen '+E(seen)+'. ':'')+'The chat will resume when the machine reconnects.</p>'+btn('retry',ic('refresh')+'Retry connection','primary')+btn('relay','Ask Retarded Hermes','outline')+'</div></div>'
@@ -299,9 +482,10 @@ function chat(){
 function checkFollow(){const s=$('.stream');if(!s)return;const distance=s.scrollHeight-s.scrollTop-s.clientHeight;following=distance<($('#jump').hidden?46:12);$('#jump').hidden=following}
 function toEnd(){const s=$('.stream');if(s){$('#jump').hidden=true;s.scrollTop=s.scrollHeight;following=true}}
 function send(){
+ if(voiceRun)return
  const msg=$('#input')?.value.trim()||''
  if(!msg&&!file)return
- if(!L.writable(id)||base!=='chat')return
+ if(!sharedRoute(id,thread)||!L.writable(id)||base!=='chat')return
  const text=msg
  delete state.drafts[chatKey];save()
  const a=L.store.actions
@@ -310,11 +494,9 @@ function send(){
    const f=file
    file=null
    const chips=L.chipsFor([f],0)
-   if(thread!=='main')await a.threadSendWithFiles(id,thread,text,chips)
-   else await a.sendWithFiles(text,chips)
+   await a.threadSendWithFiles(id,thread,text,chips)
    return
-  } else if(thread!=='main')await a.threadSend(id,thread,text)
-   else await a.send(text)
+  } else await a.threadSend(id,thread,text)
  }
  void goSend().catch(e=>toast(String(e&&e.message||e||'Not sent')))
  render();toEnd()
@@ -412,9 +594,10 @@ function counts(j,m){
  return b.active+' active · '+b.done+' done · '+b.idle+' idle'
 }
 function children(j,m,b){
- const max=state.expanded['all'+j.id+m.id]?b.total:3
+ const key=j.id+'-'+m.id
+ const max=state.expanded['all'+key]?b.total:3
  return Array.from({length:Math.min(max,b.total)},(_,i)=>agentRow(j,m,i+1,b)).join('')+
- (b.total>3?btn('all:'+j.id+'|'+m.id,max===3?'All '+b.total+' subagents '+ic('down'):'Show fewer '+ic('up'),'viewAll'):'')
+ (b.total>3?btn('all:'+key,max===3?'All '+b.total+' subagents '+ic('down'):'Show fewer '+ic('up'),'viewAll'):'')
 }
 function twist(act,text,cls,aria,open){return btn(act,text,cls,aria).replace('<button','<button aria-expanded="'+!!open+'"')}
 function lead(j,m){
@@ -444,12 +627,11 @@ function fleet(){
  const list=all.filter(j=>jobFilter==='All'||j.mode===jobFilter)
  const live=feed.feed?'<span class="smallBadge rose"><i class="dotmark rose"></i>Live</span>':'<span class="smallBadge gray"><i class="dotmark gray"></i>'+(feed.error?'Unavailable':'Loading')+'</span>'
  const h=L.hermes()
- return header('Fleet',live+btn('goto:chat/'+(h?h.name:'default')+'/main',ic('chats'),'','Talk to Retarded Hermes'))+
+ return header('Fleet',live+btn('openShared',ic('chats'),'','Talk to Retarded Hermes'))+
  '<div class="scroll">'+chips(['All','Running','Review','Done'],jobFilter,'jobs')+
  '<div class="heading edge">Jobs <span class="muted">'+list.length+'</span><span class="grow"></span>'+btn('fold',ic('compact')+'Collapse all')+'</div>'+
  (list.length?list.map((j,i)=>jobCard(j,i===0)).join(''):'<div class="empty">'+ic('layers')+'<h2>'+(feed.feed?'No jobs':'Loading jobs…')+'</h2>'+(feed.error?'<p>'+E(feed.error)+'</p>':'')+'</div>')+'</div>'
 }
-function updateTree(){}
 function watched(){
  if(id.startsWith('fleet:'))return fleetStream()
  const b=L.bots().find(x=>x.name===id)
@@ -489,35 +671,7 @@ function fleetStream(){
  return html
 }
 
-let token=0
-const phrases=['I’m replaying the boundary event against the saved cursor.','Only one copy made it into the session log. I’ll check the next reconnect.','The next batch starts after the cursor. I’m comparing the event IDs.']
-function tokenText(){const t=phrases[Math.floor(token/24)%3].split(' ');return t.slice(0,sample?t.length:token%24+1).join(' ')}
-function liveCall(){
- const step=tick%12
- return '<div class="tool"><div class="line">'+(step<8?'<i class="spin"></i>':ic('check'))+row('Run tests')+'<small class="'+(step<8?'rose':'green')+'">'+(step<8?'Running':'Passed')+'</small></div><pre>cargo test '+['reconnect','replay_cursor','resume_session'][Math.floor(tick/12)%3]+(step>=8?'\n6 passed · 0 failed':'')+'</pre></div>'
-}
-// Update only the fields affected by a tick. Keep focus and the scroll anchor intact.
-if(false)setInterval(()=>{
- if(document.hidden||!['fleet','watch'].includes(base))return
- token++
- const tokens=$('#tokens')
- if(tokens&&tokens.textContent!==tokenText()){
-  tokens.textContent=tokenText()
-  if(following)toEnd()
- }
- if(token%6)return
- tick++
- if(base==='fleet')updateTree()
- if(base==='watch'&&parts[3]&&up(id[1])&&activeJob().id===218&&id.startsWith('s')&&!sheet){
-  const now=agentState(batch(activeJob(),Number(id[1])),Number(parts[3]))[0]
-  const shown=tokens?'Active':$('.stream .empty')?'Idle':'Done'
-  if(now!==shown)render()
- }
- if($('#liveCall')&&[0,8].includes(tick%12))$('#liveCall').innerHTML=liveCall()
- if($('#currentStep'))$('#currentStep').textContent=stepText()
-},165)
-
-// The sample needs no heavy runtime. Render a bounded, acyclic Mermaid TD flowchart.
+// Render a bounded, acyclic Mermaid TD flowchart.
 function mermaidSvg(code){
  const src=String(code||'').split('\n').map(x=>x.trim()).filter(Boolean)
  if(!src.length||!/^flowchart|^graph/i.test(src[0]))return null
@@ -557,8 +711,9 @@ function liveIssues(){
  for(const a of L.asks()){
   const it=a.item
   const bot=a.bot.split('#')[0]
-  const kind=it.kind==='approval'?'Approval':it.kind==='secure'?'Question':'Question'
-  out.push({key:a.bot+'|'+it.id,kind,color:it.kind==='approval'?'amber':'violet',from:L.name(bot),time:L.clock(it.ts),name:it.title||it.question||'Question',body:it.command||it.question||'',action:it.kind==='approval'?'Review':'Reply',act:'ask:'+encodeURIComponent(a.bot+'|'+it.id),bot:a.bot,item:it})
+  const kind=it.kind==='approval'?'Approval':it.kind==='secure'?'Secure request':'Question'
+  const key=JSON.stringify([a.bot,it.id,it.request_id])
+  out.push({key,kind,color:it.kind==='approval'?'amber':'violet',from:L.name(bot),time:L.clock(it.ts),name:it.title||it.question||'Question',body:it.command||it.question||'',action:'Review',act:'ask:'+encodeURIComponent(key),bot:a.bot,item:it})
  }
  for(const [bot,c] of Object.entries(st.chats)){
   const items=c.items||[]
@@ -573,13 +728,13 @@ function liveIssues(){
  }
  return out
 }
-function issues(){return liveIssues().filter(i=>!state.resolved.includes(i.key))}
-let showHistory=false
+function issues(){return liveIssues().filter(i=>i.item||!state.resolved.includes(i.key))}
+let showHistory=false,reviewKey=''
 function inbox(){
  const all=liveIssues()
- const list=showHistory?all.filter(i=>state.resolved.includes(i.key)):issues()
+ const list=showHistory?all.filter(i=>!i.item&&state.resolved.includes(i.key)):issues()
  return header('Needs you',btn('history',ic(showHistory?'inbox':'history')+(showHistory?'Open':'History'),'rose'))+'<div class="scroll">'+
- (list.length?list.map(i=>rows('<div class="cardBody"><div class="row"><span class="smallBadge '+i.color+'">'+dot(i.color)+i.kind+'</span><small class="grow">'+E(i.from)+'</small><time>'+E(i.time)+'</time></div><h3>'+E(i.name)+'</h3><p>'+E(i.body)+'</p><div class="actionsRow">'+(showHistory?btn('restore:'+i.key,'Reopen','outline'):btn(i.act,i.action,'outline')+btn('resolve:'+i.key,'Dismiss','actionBtn'))+'</div></div>')).join(''):'<div class="empty">'+ic('check')+'<h2>'+(showHistory?'No history yet':'All caught up')+'</h2>'+(showHistory?'Dismissed items appear here.':'New questions, approvals and failures will appear here.')+'</div>')+'</div>'
+ (list.length?list.map(i=>rows('<div class="cardBody"><div class="row"><span class="smallBadge '+i.color+'">'+dot(i.color)+i.kind+'</span><small class="grow">'+E(i.from)+'</small><time>'+E(i.time)+'</time></div><h3>'+E(i.name)+'</h3><p>'+E(i.body)+'</p><div class="actionsRow">'+(showHistory?btn('restore:'+i.key,'Reopen','outline'):btn(i.act,i.action,'outline')+(i.item?'':btn('resolve:'+i.key,'Dismiss','actionBtn')))+'</div></div>')).join(''):'<div class="empty">'+ic('check')+'<h2>'+(showHistory?'No history yet':'All caught up')+'</h2>'+(showHistory?'Dismissed items appear here.':'New questions, approvals and failures will appear here.')+'</div>')+'</div>'
 }
 function toggle(key,name,icon=''){
  return btn('toggle:'+key,(icon?ic(icon):'')+row(name)+'<span class="switch"></span>','item').replace('<button','<button role="switch" aria-checked="'+!!state[key]+'"')
@@ -587,29 +742,107 @@ function toggle(key,name,icon=''){
 function settings(){
  const h=L.hermes()
  return header('Settings')+'<div class="scroll">'+title('Appearance')+
- rows(entry('sheet:theme','moon','Theme',state.theme)+entry('sheet:medium','text','Text size',state.medium)+entry('sheet:language','globe','Language',state.language)+toggle('motion','Rose Tide motion','stars'))+
- title('Notifications')+rows(toggle('alerts','Push alerts','bell')+entry('sheet:alerts','tune','Alert types',['errors','approvals','questions','finished'].filter(k=>state[k]).length+' of 4'))+
- title('Chat')+rows(entry('sheet:defaultVoice','mic','Voice mode',state.voice===0?'Dictation':'Conversation')+entry('sheet:connect','gateway','Connection',L.store.getState().conn==='open'?'Connected':'Offline'))+
+ rows(entry('sheet:theme','moon','Theme',state.theme)+entry('sheet:medium','text','Text size',state.medium)+toggle('motion','Rose Tide motion','stars'))+
+ title('Phone')+rows(entry('sheet:phoneSettings','tune','Phone preferences','Language, sound & alerts'))+
+ title('Chat')+rows(entry('sheet:defaultVoice','mic','Dictation','Phone keyboard')+entry('sheet:connect','gateway','Connection',L.store.getState().conn==='open'?'Connected':'Offline'))+
  title('Profiles')+rows(L.bots().map(b=>entry('goto:profile/'+b.name,'computer',E(b.display_name),E(b.description||'').slice(0,32))).join(''))+
  '<p class="footnote">Profiles are saved on NUC 1 through OMH. SOUL.md is never changed here.</p></div>'
 }
 // Bottom sheets use the native modal dialog focus boundary.
-function options(list,on){return list.map(v=>'<option'+(v===on?' selected':'')+'>'+v+'</option>').join('')}
-function modelRows(){
- const list=models.map(([name,group],k)=>{
-  if(provider!=='All'&&group!==provider||!(name+' '+group).toLowerCase().includes(modelQ.toLowerCase()))return ''
-  const on=selectedModel()===models[k]
-  const icon=group==='DeepSeek'?Art.model:ic(group==='OpenAI'?'dot':group==='Gemini'?'stars':'star')
-  return btn('model:'+k,icon+row(name)+(on?ic('check'):''),'choice'+(on?' on':'')).replace('<button','<button aria-pressed="'+on+'"')
- }).join('')
- return list||'<div class="empty">No models found.<br>'+btn('resetSearch','Clear filters','outline')+'</div>'
+// The bot owns the catalog. Each thread owns its active route and its supported levels.
+function modelRoute(store,bot,session,key){
+ const data=store.getState()
+ const options=data.models?.[bot]
+ const chat=data.chats[key]
+ const main=session?null:options?.current
+ const model=chat?.model||main?.model||''
+ const provider=chat?.provider||main?.provider||''
+ const same=options?.current?.model===model&&options?.current?.provider===provider
+ const reasoning=chat?.reasoning||main?.reasoning||''
+ const wire=chat?.reasoning?chat.reasoningWire:main?.reasoning_wire
+ const levels=(session?chat?.reasoningLevels:options?.reasoning_levels)??(same?options?.reasoning_levels:undefined)??[]
+ const choices=(options?.providers||[]).flatMap(group=>(group.models||[]).map(value=>({model:value,provider:group.slug,name:group.name})))
+ return {chat,options,model,provider,reasoning,wire,levels,choices}
 }
-function modelChooser(){
- return search('modelQ',modelQ,'Search models')+'<div class="line options"><select class="select grow" id="provider" aria-label="Provider">'+options(['All providers','DeepSeek','OpenAI','Claude','Gemini'],provider)+'</select>'+
- btn('resetModel','Reset','rose')+'</div><div class="models">'+modelRows()+'</div>'
+async function saveModelChoice(store,bot,session,key,change){
+ if(session)await store.actions.threadSetModel(bot,session,change)
+ else await store.actions.setModel(change,bot)
+ const result=modelRoute(store,bot,session,key)
+ if(result.chat?.modelDecision?.status==='deferred')return 'Queued by Hermes. Reopen after this turn to check the active route.'
+ if(change.model&&(result.model!==change.model||result.provider!==change.provider)||
+    change.reasoning&&result.reasoning!==change.reasoning)return 'Hermes did not confirm the change. Check the current values or try again.'
+ return 'Updated for this conversation.'
 }
-const briefLog=['Read the schedule','Check the last run','Find the collector','Verify server time','Read the NUC 1 profile','Check the scripts folder','Read the brief settings','Find the last good snapshot','Check the job ID','Read the failure notice','Compare recent runs','Check for duplicate alerts','Find other collectors','Read saved preferences','Check the timer','Count missed updates','Read the pause policy','Check active runs','Pause this job','Confirm it is paused','Check the next run','Record the missing file','Save the event','Prepare the summary','Post the notice']
-function stepText(){return ['Reading the saved cursor','Replaying session events','Checking test output'][Math.floor(tick/4)%3]+' · '+(tick%4+1)+'s'}
+async function modelSheet(){
+ const bot=id,session=chatThread(),key=chatKeyOf(),store=L.store
+ const read=()=>modelRoute(store,bot,session,key)
+ const previous=read().options
+ const closeIfStale=()=>base!=='chat'||id!==bot||chatThread()!==session||sheet!=='model'||!target.isConnected
+ sheetFrame('Model & reasoning','<div id="picker" aria-live="polite">Loading supported choices…</div>')
+ const target=$('#picker')
+ const retry=message=>{target.innerHTML='<p role="status">'+E(message)+'</p>'+btn('reloadModel',ic('refresh')+'Refresh','choice')}
+ try{
+  await store.actions.loadModels(bot)
+  if(closeIfStale())return
+  if(!read().options||read().options===previous)return retry('The model list could not be refreshed.')
+  paint()
+ }catch{if(!closeIfStale())retry('The model list is unavailable. Check the connection.')}
+ function paint(feedback=''){
+  const route=read()
+  const {chat,model,provider,reasoning,wire,levels,choices}=route
+  if(!chat?.loaded||chat.openError||store.getState().conn!=='open'||!L.writable(bot))return retry('Open a connected conversation to choose its model.')
+  const selected=choices.findIndex(item=>item.model===model&&item.provider===provider)
+  const option=(index,label,current)=>'<option value="'+index+'"'+(current?' selected':'')+'>'+E(label)+'</option>'
+  const providers=[...new Map(choices.map(item=>[item.provider,item.name||item.provider]))]
+  const currentProvider=providers.findIndex(([slug])=>slug===provider)
+  const providerList=providers.map(([,label],index)=>option(index,label,currentProvider===index)).join('')
+  const modelsFor=slug=>choices.map((item,index)=>item.provider===slug?option(index,item.model,selected===index):'').join('')
+  const levelList=levels.map((level,index)=>option(index,level,reasoning===level)).join('')
+  const block=(label,id,options,enabled)=>'<label class="routeField"><span>'+label+'</span><select class="select" id="'+id+'"'+(enabled?'':' disabled')+'>'+options+'</select>'+ic('down')+'</label>'
+  const detail=wire&&wire!==reasoning?' · Sent as '+E(wire):''
+  target.innerHTML='<p class="routeScope">'+(session?'Retarded Hermes':'Default chat')+detail+'</p><div class="routeFields">'+
+    block('Provider','routeProvider',(currentProvider<0?option(-1,provider||'Current provider',true):'')+providerList,providers.length>0)+
+    block('Model','routeModel',(selected<0?option(-1,model||'No model reported',true):'')+modelsFor(provider),currentProvider>=0)+
+    block('Reasoning','routeEffort',(!levels.includes(reasoning)?option(-1,reasoning||'No level reported',true):'')+levelList,levels.length>0)+
+    '</div><p class="muted" role="status" id="routeStatus"></p><div class="routeActions">'+btn('reloadModel',ic('refresh')+'Refresh','actionBtn')+'<button class="primary" id="routeApply" disabled>Apply</button></div>'
+  const models=$('#routeModel'),effort=$('#routeEffort'),apply=$('#routeApply'),status=$('#routeStatus')
+  const modelChanged=()=>Number(models.value)!==selected&&!!choices[Number(models.value)]
+  const levelChanged=()=>levels[Number(effort.value)]&&levels[Number(effort.value)]!==reasoning
+  const update=()=>{
+   effort.disabled=!levels.length||modelChanged()
+   apply.disabled=!modelChanged()&&!levelChanged()
+   status.textContent=modelChanged()?'Apply the model first to check its reasoning levels.':
+    !levels.length?'No adjustable reasoning levels reported for this route.':''
+  }
+  const providerField=$('#routeProvider')
+  providerField.onchange=()=>{
+   const slug=providers[Number(providerField.value)]?.[0]
+   models.innerHTML=(selected<0&&slug===provider?option(-1,model||'No model reported',true):'')+
+     (slug?modelsFor(slug):option(-1,model||'Current model',true))
+   models.disabled=!slug
+   effort.value=String(levels.indexOf(reasoning))
+   update()
+  }
+  models.onchange=effort.onchange=update
+  update()
+  if(feedback)status.textContent=feedback
+  apply.onclick=async()=>{
+   if(closeIfStale()||apply.disabled||!L.writable(bot))return
+   const latest=read()
+   if(store.getState().conn!=='open'||latest.chat?.sessionId!==chat.sessionId||latest.model!==model||
+      latest.provider!==provider||latest.reasoning!==reasoning||latest.options!==route.options)return retry('The conversation changed. Refresh before applying.')
+   const next=choices[Number(models.value)]
+   const change=modelChanged()?{model:next.model,provider:next.provider}:{reasoning:levels[Number(effort.value)]}
+   if(!change.model&&!change.reasoning)return
+   for(const elem of target.querySelectorAll('select,button'))elem.disabled=true
+   status.textContent='Waiting for Hermes…'
+   try{
+    const message=await saveModelChoice(store,bot,session,key,change)
+    if(!closeIfStale())paint(message)
+   }catch{if(!closeIfStale())retry('Could not verify this change. Refresh to check the active route.')}
+  }
+ }
+}
 function logLine(k,name,command,out,fail=false){
  return '<details class="step" id="step'+k+'" '+(fail?'open':'')+'><summary>'+ (fail?'<span class="bad">'+ic('alert')+'</span>':'<span class="green">'+ic('check')+'</span>')+'<small>'+String(k).padStart(2,'0')+'</small>'+row(name)+ic('down')+'</summary><code>'+E(command)+'\n<span class="'+(fail?'bad':'green')+'">'+E(out)+'</span></code></details>'
 }
@@ -632,45 +865,169 @@ function profilePage(){
  title('Title')+rows('<label class="item"><span class="grow">Bot title</span><input id="pfTitle" maxlength="64" value="'+E(d.title??b.title??'')+'" aria-label="Bot title"></label>')+
  title('Description')+rows('<label class="item" style="align-items:flex-start"><textarea id="pfDesc" rows="4" maxlength="500" aria-label="Description" style="width:100%;background:transparent;border:0;color:inherit;font:inherit">'+E(desc)+'</textarea></label>')+
  title('Avatar')+rows(btn('pfpick','Choose picture','item')+btn('pfclear','Use built-in face','item'))+
- '<p class="footnote">Saved through OMH profile settings on NUC 1. A backup is kept before each save. SOUL.md is not changed. Model stays DeepSeek V4.1 Flash 1214.</p>'+
+ '<p class="footnote">Saved through OMH profile settings on NUC 1. A backup is kept before each save. SOUL.md is not changed. Profile edits leave the active model alone.</p>'+
  '<div class="actionsRow">'+btn('pfsave','Save profile','primary')+'</div></div>'
 }
 const profileDraft={}
 
-function voiceOptions(){
- return choose('voice:0','mic',voices[0],'Turn speech into text. Review it before sending.',state.voice===0)+
- choose('voice:1','voice',voices[1],'Talk back and forth. Interrupt at any time.',state.voice===1)+
- '<div class="choice muted">'+ic('stars')+row('Live voice','Needs an OpenAI key. Usage is billed separately.')+'</div><p class="voiceNote">The microphone starts only after you choose a mode.</p>'
-}
 function sheetFrame(name,body,foot=''){
  dlg.innerHTML='<section class="sheet"><div class="sheetHead"><h2 class="grow" id="sheetTitle" tabindex="-1">'+name+'</h2>'+btn('dismiss',ic('close'),'','Close')+'</div><div class="sheetBody">'+body+'</div>'+(foot?'<div class="sheetFoot">'+foot+'</div>':'')+'</section>'
  if(!dlg.open)dlg.showModal()
  $('#sheetTitle').focus({preventScroll:true})
 }
+let releaseNative=null
+async function nativeSheet(label,issue){
+ sheetFrame(label,'<div class="nativePhone" aria-live="polite">Opening…</div>')
+ const host=$('.nativePhone')
+ try{
+  const native=await L.loadNative()
+  if(!host.isConnected)return
+  if(issue){
+   releaseNative=native.mountRequest(host,issue.bot,issue.item.id,issue.item.request_id)
+   return
+  }
+  const cap=value=>value[0].toUpperCase()+value.slice(1)
+  releaseNative=native.mountPreferences(host,(theme,text)=>{
+   if(theme)state.theme=cap(theme)
+   if(text)state.medium=cap(text)
+   syncSettings();save()
+  })
+ }catch{host.textContent='This panel is unavailable. Close and retry after reconnecting.'}
+}
+// Dictation stays on this device. Never let an unsupported browser silently
+// choose its network recognizer or install a language pack.
+let voiceRun=null,voiceCaret=null
+function localSpeech(){
+ if(!window.isSecureContext)return null
+ const Speech=window.SpeechRecognition||window.webkitSpeechRecognition
+ return Speech?.prototype&&'processLocally' in Speech.prototype?Speech:null
+}
+function keyboardVoice(){
+ if(sheet)dismiss()
+ $('#input')?.focus()
+ toast('Tap the microphone on your keyboard to dictate.')
+}
+function openVoice(){
+ const input=$('#input')
+ if(!input||!sharedRoute(id,thread)||base!=='chat')return
+ if(!localSpeech())return keyboardVoice()
+ voiceCaret={key:chatKey,at:input.selectionEnd}
+ show('voice')
+}
+function cancelVoice(){
+ const run=voiceRun
+ if(!run)return
+ voiceRun=null
+ clearTimeout(run.timer)
+ try{run.speech.abort()}catch{}
+}
+function leaveVoice(){
+ if(!voiceRun)return
+ cancelVoice()
+ if(sheet==='voice'&&dlg.open)dismiss()
+}
+function voiceCurrent(run){
+ return voiceRun===run&&run.hash===location.hash&&run.key===chatKey&&
+  sheet==='voice'&&dlg.open&&!document.hidden&&document.hasFocus()&&
+  sharedRoute(id,thread)&&L.writable(id)&&!!$('#input')
+}
+function voiceFailed(run){
+ if(run!==voiceRun)return
+ const here=voiceCurrent(run)
+ cancelVoice()
+ if(here)keyboardVoice()
+}
+function finishVoice(run){
+ if(run!==voiceRun)return
+ if(!voiceCurrent(run))return cancelVoice()
+ clearTimeout(run.timer)
+ voiceRun=null
+ const words=run.words.trim()
+ if(!words)return keyboardVoice()
+ const draft=state.drafts[run.key]??''
+ dismiss()
+ const input=$('#input')
+ if(!input||draft!==run.text||input.value!==draft)return toast('Draft changed. Dictate again.')
+ const before=draft.slice(0,run.at),after=draft.slice(run.at)
+ const addition=(/\S$/.test(before)?' ':'')+words+(/^\S/.test(after)?' ':'')
+ if(draft.length+addition.length>input.maxLength)return toast('Not enough space. Shorten the draft first.')
+ input.setRangeText(addition,run.at,run.at,'end')
+ input.dispatchEvent(new Event('input',{bubbles:true}))
+ input.focus()
+}
+function stopVoice(){
+ const run=voiceRun
+ if(!run||run.stopping)return
+ run.stopping=true
+ clearTimeout(run.timer)
+ run.timer=setTimeout(()=>voiceFailed(run),5000)
+ sheetFrame('Finishing dictation','<p role="status">Preparing your draft…</p>',btn('dismiss','Cancel','outline'))
+ try{run.speech.stop()}catch{voiceFailed(run)}
+}
+function startVoice(){
+ if(voiceRun||sheet!=='voice'||!dlg.open||base!=='chat'||document.hidden||!document.hasFocus()||
+    !sharedRoute(id,thread)||!L.writable(id))return
+ const input=$('#input'),Speech=localSpeech()
+ if(!input||!Speech)return keyboardVoice()
+ if(playing){window.speechSynthesis?.cancel();playing=false}
+ let speech
+ try{
+  speech=new Speech()
+  speech.processLocally=true
+  if(speech.processLocally!==true)return keyboardVoice()
+  speech.continuous=false
+  speech.interimResults=false
+  speech.lang=navigator.language
+ }catch{return keyboardVoice()}
+ const text=input.value
+ const at=voiceCaret?.key===chatKey?Math.min(voiceCaret.at,text.length):text.length
+ voiceCaret=null
+ const run={speech,key:chatKey,hash:location.hash,text,at,words:''}
+ voiceRun=run
+ const controls=btn('stopVoice','Stop','primary')+btn('dismiss','Cancel','outline')
+ sheetFrame('Dictation','<p id="voiceStatus" role="status">Starting microphone…</p>',controls)
+ speech.onstart=()=>{
+  // A browser permission prompt can outlive the sheet that requested it.
+  if(run!==voiceRun||run.stopping){try{speech.abort()}catch{};return}
+  if(!voiceCurrent(run))return cancelVoice()
+  $('#voiceStatus').textContent='Listening…'
+ }
+ speech.onresult=e=>{
+  if(run!==voiceRun)return
+  if(!voiceCurrent(run))return cancelVoice()
+  run.words=Array.from(e.results).filter(row=>row.isFinal).map(row=>row[0].transcript).join(' ')
+ }
+ speech.onend=()=>finishVoice(run)
+ speech.onerror=speech.onnomatch=()=>voiceFailed(run)
+ run.timer=setTimeout(stopVoice,60000)
+ try{speech.start()}catch{voiceFailed(run)}
+}
+window.addEventListener('blur',leaveVoice)
+window.addEventListener('pagehide',leaveVoice)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)leaveVoice()})
+dlg.addEventListener('close',()=>{if(!dlg.open)cancelVoice()})
 function showSheet(){
- if(['model','attach','threads','voice','speaking','message'].includes(sheet)&&base!=='chat'&&!(base==='watch'&&sheet==='message'))return dismiss()
+ if(['model','attach','voice','drawer','usage','history','skills','commands','plugins','message'].includes(sheet)&&base!=='chat'&&!(base==='watch'&&sheet==='message'))return dismiss()
  const f=sheetFrame
  switch(sheet){
-  case 'model':
-   return f('Choose model',modelChooser(),'<div class="line reason">'+row('Reasoning')+'<select aria-label="Reasoning" class="select" id="effort">'+options(['None','Minimal','Low','Medium','High','Extra high','Max'],state.efforts[chatKey]||'Low')+'</select></div>')
-  case 'voice':
+  case 'model':return void modelSheet()
+  case 'drawer':
+   return f('Menu',drawer())
+  case 'usage':return usageSheet()
+  case 'skills':case 'commands':case 'plugins':return void shortcuts(sheet)
+  case 'history':return historySheet()
+  case 'review':{
+   const issue=liveIssues().find(item=>item.item&&encodeURIComponent(item.key)===reviewKey)
+   if(!issue)return f('Request','<p>This request is no longer pending.</p>')
+   return void nativeSheet(E(issue.kind),issue)
+  }
+  case 'voice':return localSpeech()?f('Dictate a message','<p>Your browser turns speech into text on this device. Review your draft before sending.</p>',btn('startVoice','Start dictation','primary')+btn('keyboard','Use keyboard','outline')):keyboardVoice()
   case 'defaultVoice':
-   return f('Voice mode',voiceOptions(),sheet==='defaultVoice'?btn('dismiss','Done','primary'):'<div class="actionsRow">'+btn('dismiss','Cancel','actionBtn')+btn('start','Start','primary')+'</div>')
-  case 'speaking':
-   return f(state.voice?'Voice conversation':'Dictation','<div class="talk">'+ic('voice')+'<h3>Listening</h3><p id="spoken"></p>'+(state.voice?'<p class="muted">Retarded Hermes · The reconnect tests passed on Slave 2.</p>':'')+'</div>',btn(state.voice?'dismiss':'useVoice',state.voice?'End':'Use in message','primary'))
-  case 'threads':
-   return f('Threads',threadList().map(t=>{
-    const latest=state.lines['h/'+t.id]?.at(-1)
-    return btn('thread:'+t.id,ic(t.id===thread?'check':'chats')+row('<b>'+E(t.name)+'</b>',E(latest?.text.slice(0,68)||t.preview))+'<time>'+E(latest?.time||t.time)+'</time>','choice'+(t.id===thread?' on':'')).replace('<button','<button aria-pressed="'+(t.id===thread)+'"')
-   }).join(''),btn('create',ic('plus')+'New thread','primary'))
-  case 'attach':return f('Attach',choose('pick:photo','photo','Photo library')+choose('pick:camera','camera','Take a photo')+choose('pick:file','file','Browse files')+'')
+   return f('Dictation','<p>Use the chat microphone for on-device dictation when available. You can also use your keyboard microphone. Check the draft before sending.</p>',btn('dismiss','Done','primary'))
+  case 'attach':if(L.remoteOnly?.())return f('Files & photos','<p>This connection does not accept attachments from the phone.</p>');return f('Attach',choose('pick:photo','photo','Photo library')+choose('pick:camera','camera','Take a photo')+choose('pick:file','file','Browse files')+'')
   case 'work':return f('Work log',workLog())
-  case 'message':return f('Message actions',choose('sheet:work','activity','Open work log')+choose('feedback','alert','Not useful'))
-  case 'brief':return f('15-minute brief','<p class="bad">Paused on NUC 1 at 2:50</p><p>The collector is missing from the scripts folder. The last run collected no new data.</p>'+rows(entry('log','activity','Work log','1 failure')),btn('draft','Ask Retarded Hermes','primary'))
-  case 'approval':return f('Recovery test','<p>Use one slot on Slave 4 for about 5 minutes? This test checks whether a stalled job triggers a single alert.</p><p>Demo decision only.</p>','<div class="actionsRow">'+btn('decide:decline','Decline','actionBtn')+btn('decide:allow','Approve once','primary')+'</div>')
-  case 'question':return f('Session range','<p>Choose the sessions for F-218 in this demo.</p>'+choose('decide:recent','clock','Last 7 days')+choose('decide:all','database','All saved sessions'))
-  case 'alerts':return f('Alert types',rows(toggle('approvals','Approvals')+toggle('questions','Questions')+toggle('finished','Finished work')+toggle('errors','Errors'))+'<p>'+(state.alerts?'These are your preferred alerts.':'Push alerts are off. Your choices are saved.')+'</p>',btn('dismiss','Done','primary'))
-  case 'language':return f('Language','<p>Choose a preference for the app. This preview stays in English.</p>'+['English','한국어','日本語','中文'].map(l=>choose('set:'+l,'',l,'',l===state.language)).join(''))
+  case 'message':return f('Message actions',choose('sheet:work','activity','Open work log'))
+  case 'phoneSettings':return void nativeSheet('Phone preferences')
   case 'theme':case 'medium':
    return f(sheet==='theme'?'Theme':'Text size',(sheet==='theme'?['System','Light','Dark']:['Small','Medium','Large']).map(v=>choose('set:'+v,'',v,'',v===state[sheet])).join(''))
   case 'connect':
@@ -679,18 +1036,33 @@ function showSheet(){
  }
 }
 
-// These controls only change this local preview. No network transport is installed.
 function draft(s){
- const key=base==='chat'?chatKey:'h/main'
+ if(!L.pinnedId)return toast('Open Retarded Hermes first')
+ const key='default/'+L.pinnedId
  state.drafts[key]=(state.drafts[key]?state.drafts[key]+'\n':'')+s
  save();go('chat/'+key,true);$('#input').focus();toEnd()
 }
 function act(action,el){
- const [name,v]=action.split(':')
+ // The remainder is the intact control value, including fleet and session IDs.
+ const [name,v]=action.split(/:([\s\S]*)/,2)
  switch(name){
+  case 'openShared':{
+   const before=location.hash
+   if(L.pinnedId){go('chat/default/'+L.pinnedId,!!sheet);break}
+   void L.sharedThread().then(row=>{
+    if(location.hash!==before)return
+    if(!row)return toast('Shared conversation unavailable')
+    L.pinnedId=row.thread
+    go('chat/default/'+row.thread,!!sheet)
+   }).catch(()=>{if(location.hash===before)toast('Shared conversation unavailable')})
+   break
+  }
   case 'goto':go(v,!!sheet);break
-  case 'sheet':if(v==='model'){modelQ='';provider='All'}show(v);break
+  case 'sheet':if(v==='voice')openVoice();else show(v);break
+  case 'startVoice':startVoice();break
+  case 'stopVoice':stopVoice();break
   case 'dismiss':dismiss();break
+  case 'draftUsage':draftShortcut('/usage',true);break
   case 'find':q='';state.search=!state.search;render();$('#search')?.focus();break
   case 'clear':homeFilter='All';q='';render();break
   case 'filter':homeFilter=v;render();break
@@ -699,24 +1071,18 @@ function act(action,el){
   case 'expand':case 'all':{
    const key=name==='all'?'all'+v:v
    state.expanded[key]=!state.expanded[key];save();render()
-   if(name==='all'&&!state.expanded[key])$('[data-kids="'+v.slice(0,3)+'-'+v.slice(3)+'"]')?.scrollIntoView({block:'nearest'})
+   if(name==='all'&&!state.expanded[key])$('[data-kids="'+CSS.escape(v)+'"]')?.scrollIntoView({block:'nearest'})
    break
   }
   case 'fold':state.expanded={};save();render();break
   case 'toggle':
    state[v]=!state[v];save();syncSettings();el.setAttribute('aria-checked',state[v]);break
-  case 'set':state[sheet]=v;save();syncSettings();dismiss();break
-  case 'voice':state.voice=+v;save();sheetFrame('Voice mode',voiceOptions(),$('.sheetFoot').innerHTML);break
-  case 'start':show('speaking');break
-  case 'useVoice':draft($('#spoken').textContent);break
-  case 'model':state.models[chatKey]=+v;save();dismiss();break
-  case 'resetModel':delete state.models[chatKey];delete state.efforts[chatKey];save();provider='All';modelQ='';showSheet();break
-  case 'resetSearch':provider='All';modelQ='';showSheet();break
-  case 'thread':if(String(v).startsWith('sess:'))go('watch/fleet:nuc1:'+String(v).slice(5),true);else go('chat/'+id+'/'+v,true);break
-  case 'create':{
-   void L.store.actions.newThread(id).then(k=>{if(k)go('chat/'+id+'/'+k,true)}).catch(e=>toast(String(e)))
-   break
-  }
+  case 'set':
+   if(sheet==='theme')L.store.actions.setTheme(v.toLowerCase())
+   if(sheet==='medium')L.store.actions.setLook({text:v.toLowerCase()})
+   state[sheet]=v;save();syncSettings();dismiss();break
+  case 'keyboard':dismiss();$('#input')?.focus();break
+  case 'reloadModel':if(sheet==='model')void modelSheet();break
   case 'copy':case 'listen':{
    const body=el.closest('.message').querySelector('.body')
    if(name==='copy'){
@@ -729,16 +1095,22 @@ function act(action,el){
     if(navigator.clipboard?.writeText)navigator.clipboard.writeText(body.innerText).then(()=>toast('Copied'),fallback)
     else fallback()
    }else if(window.speechSynthesis){
-    if(playing){speechSynthesis.cancel();playing=false;el.innerHTML=ic('volume')+'Listen';return}
+    if(playing){speechSynthesis.cancel();playing=false;return}
     const u=new SpeechSynthesisUtterance(body.innerText)
-    playing=true;el.innerHTML=ic('pause')+'Stop'
-    u.onend=u.onerror=e=>{playing=false;el.innerHTML=ic('volume')+'Listen';if(e.type==='error'&&e.error!=='interrupted')toast('Voice is unavailable on this device')}
+    const prior=el.innerHTML
+    const label=el.getAttribute('aria-label')
+    playing=true;el.innerHTML=ic('pause')+(label?'':'Stop')
+    if(label)el.setAttribute('aria-label','Stop listening')
+    u.onend=u.onerror=e=>{
+     playing=false;el.innerHTML=prior
+     if(label)el.setAttribute('aria-label',label)
+     if(e.type==='error'&&e.error!=='interrupted')toast('Voice is unavailable on this device')
+    }
     speechSynthesis.speak(u)
    }else toast('Voice is unavailable on this device')
    break
   }
   case 'message':show('message');break
-  case 'feedback':dismiss();toast('Feedback noted in this preview');break
   case 'pick':{
    const input=$('#upload');input.value='';input.accept=v==='file'?'':'image/*'
    if(v==='camera')input.setAttribute('capture','environment');else input.removeAttribute('capture')
@@ -746,17 +1118,17 @@ function act(action,el){
   }
   case 'remove':file=null;render();break
   case 'latest':toEnd();break
-  case 'inspect':show('brief');break
-  case 'log':go('chat/h/main?sheet=work',true);break
-  case 'failure':$('#step3').open=true;$('#step3').scrollIntoView({block:'center'});break
-  case 'draft':draft('How can we restore the missing collection script on NUC 1?');break
+  case 'failure':{
+   const step=dlg.querySelector('details[data-fail="true"]')
+   if(step){step.open=true;step.scrollIntoView({block:'center'})}
+   break
+  }
   case 'relay':{const h=L.hermes();draft('Can you check the connection to '+L.name(id)+'?');break}
   case 'send':send();break
   case 'retry':
    el.disabled=true;el.innerHTML='<span class="spin"></span> Connecting…'
    void L.store.actions.reloadBots().then(()=>{render();toast(botOnline(L.bots().find(b=>b.name===id)||{status:'offline',host:true})?L.name(id)+' is online':'Still offline')}).catch(()=>{render();toast('Could not check the connection')})
    break
-  case 'resetLink':state.reconnected=false;save();dismiss();toast('Slave 3 is offline in the demo');break
   case 'history':showHistory=!showHistory;render();break
   case 'pfpick':{window.__pf=id;const input=$('#upload');input.value='';input.accept='image/*';input.dataset.profile='1';input.click();break}
   case 'pfclear':profileDraft[id]={...(profileDraft[id]||{}),avatar:null};toast('Built-in face selected. Save to apply.');break
@@ -772,16 +1144,12 @@ function act(action,el){
   }
   case 'restore':state.resolved=state.resolved.filter(k=>k!==v);save();render();break
   case 'resolve':state.resolved.push(v);save();render();toast('Moved to history');break
-  case 'decide':{
-   const key=sheet==='question'?'ask':'approve'
-   if(!state.resolved.includes(key))state.resolved.push(key)
-   save();dismiss();toast(({allow:'Approved once',decline:'Declined',recent:'Last 7 days',all:'All saved sessions'})[v]+' · Demo')
-   break
-  }
+  case 'ask':reviewKey=v;show('review');break
  }
 }
 document.addEventListener('click',e=>{
  const b=e.target.closest('[data-act]')
+ if(b?.dataset.act==='startVoice'&&!e.isTrusted)return
  if(b){e.preventDefault();act(b.dataset.act,b)}
  else if(e.target===dlg)dismiss()
 })
@@ -789,21 +1157,33 @@ document.addEventListener('input',e=>{
  const field=e.target
  if(field.id==='input'){state.drafts[chatKey]=field.value;save();fit();if(following)toEnd()}
  if(field.id==='search'){q=field.value.trim();$('#results').innerHTML=homeList()}
- if(field.id==='modelQ'){modelQ=field.value.trim();$('.models').innerHTML=modelRows()}
 })
 document.addEventListener('change',e=>{
  const {id,value,files}=e.target
- if(id==='provider'){provider=value==='All providers'?'All':value;$('.models').innerHTML=modelRows()}
- if(id==='effort'){state.efforts[chatKey]=value;save()}
  if(id==='upload'&&files?.length&&e.target.dataset.profile){const f=files[0];const r=new FileReader();r.onload=()=>{profileDraft[window.__pf||id]={...(profileDraft[window.__pf||id]||{}),avatar:String(r.result)};toast('Picture selected. Save to apply.')};r.readAsDataURL(f);e.target.dataset.profile=''}
  else if(id==='upload'&&files?.length&&base==='chat'){file=files[0];fileName=files[0].name;dismiss()}
 })
-document.addEventListener('submit',e=>{e.preventDefault();if(base==='chat')send()})
+document.addEventListener('submit',e=>{e.preventDefault();if(base==='chat'&&e.target.matches('form.compose'))send()})
 dlg.addEventListener('cancel',e=>{e.preventDefault();dismiss()})
 let touchY
 dlg.addEventListener('touchstart',e=>{touchY=e.target.closest('.sheetHead')||e.target.classList.contains('sheet')?e.touches[0].clientY:null},{passive:true})
 dlg.addEventListener('touchend',e=>{if(touchY!=null&&e.changedTouches[0].clientY-touchY>60)dismiss();touchY=null},{passive:true})
-window.roseRender=()=>{const a=document.activeElement; if(a&&(a.id==='input'||a.id==='search'||a.id==='pfName'||a.id==='pfDesc'||a.id==='modelQ'))return; render()}
+window.roseRender=()=>{
+ const active=document.activeElement
+ // Typing should not hide a streamed reply. Leave the input, selection and
+ // software keyboard alone while updating only the conversation.
+ if(active?.id==='input'&&base==='chat'&&!sheet){
+  const stream=$('.stream')
+  if(!stream)return
+  const pos=stream.scrollTop
+  stream.innerHTML=transcript()
+  if(following)toEnd()
+  else {stream.scrollTop=pos;checkFollow()}
+  return
+ }
+ if(['quickSearch','search','pfName','pfDesc','pfTitle'].includes(active?.id))return
+ render()
+}
 window.addEventListener('hashchange',render)
 matchMedia('(prefers-color-scheme:light)').addEventListener('change',syncSettings)
 syncSettings();viewport();render()

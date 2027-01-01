@@ -113,7 +113,7 @@ dialog[open]{display:flex;align-items:flex-end;justify-content:center}dialog::ba
 .select{min-height:44px;border-radius:11px;background:var(--card);border:1px solid var(--rule);padding:0 10px}.select option{background:var(--sheet)}
 .sheet .models .choice{padding:9px;min-height:51px;font-size:.92rem}.models .i{width:19px;height:19px}
 #notice{position:absolute;z-index:30;left:50%;bottom:calc(var(--bot) + 80px);transform:translateX(-50%);background:var(--ink);color:var(--base);font-weight:580;border-radius:14px;text-align:center;padding:10px 14px;font-size:14px;width:max-content;max-width:90%;pointer-events:none}
-@media(min-width:601px){#phone{width:390px;height:min(844px,var(--height,100dvh));border-radius:26px;box-shadow:0 0 0 1px #fff2}dialog[open]{align-items:center} .sheet{width:390px;max-height:min(810px,calc(100dvh - 26px));border-radius:25px;border:1px solid var(--rule);margin-top:auto;margin-bottom:max(0px,calc(50dvh - 422px))}}
+@media(min-width:601px) and (hover:hover) and (pointer:fine){#phone{width:390px;height:min(844px,var(--height,100dvh));border-radius:26px;box-shadow:0 0 0 1px #fff2}dialog[open]{align-items:center} .sheet{width:390px;max-height:min(810px,calc(100dvh - 26px));border-radius:25px;border:1px solid var(--rule);margin-top:auto;margin-bottom:max(0px,calc(50dvh - 422px))}}
 @media(max-width:365px){.header.chat{gap:3px}.chat strong{font-size:.96rem}.header .smallBadge{font-size:11px}.chips button{font-size:.84rem;padding:0 9px}.model{font-size:12px;padding:0 6px;gap:2px}.scroll{padding-inline:12px}.featured{padding:11px}.featured strong{font-size:1rem}}
 @media(max-height:510px){.header.chat{min-height:48px;padding-block:1px}.compose{margin-block:2px}nav{padding-block:0 var(--bot)}nav a{min-height:44px;font-size:11px;gap:0}.compose textarea{padding-top:4px}nav .i{height:18px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
@@ -192,9 +192,10 @@ html,body{letter-spacing:-.21px}
 
 body.paused .new,body.paused .tick{animation:none}
 @media(max-height:420px){.sheetHead{min-height:46px}.sheetFoot{padding-top:5px}.sheet{padding-bottom:calc(var(--bot) + 6px)}}
-html{background:var(--base)}
+html{background:#000}
+html.light{background:var(--base)}
 body{background:transparent}
-@media(min-width:601px){html{background:#0e0a11}}
+@media(min-width:601px) and (hover:hover) and (pointer:fine){html{background:#0e0a11}}
 
 .featured p.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .featured,.machine,.panel{max-width:100%}
@@ -203,6 +204,338 @@ body{background:transparent}
 
 .reviewLink small{min-width:0;max-width:46%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
-.cardBody p{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+/* Keep the decision and its final qualifier above the action buttons.
+   The parent list already scrolls, including with large text. */
+.cardBody p{overflow-wrap:anywhere;white-space:pre-line}
 
 .sheet .choice small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+/* A long thread name must leave the conversation and reply field reachable
+   while the software keyboard compresses the visual viewport. */
+.header.chat .grow small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+@media (max-height: 510px) {
+  .header.chat .grow small {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+
+/* The conversation owns the phone viewport. Other tabs keep their own navigation. */
+#phone.direct {
+  --surface:#101012;
+  --raised:#242427;
+  --quiet:#a4a3ab;
+  --ink:#f6f5f7;
+  --sheet:#19191d;
+  --muted:#b8b6be;
+  background:var(--surface);
+  color:var(--ink);
+}
+.light #phone.direct {
+  --surface:#fff;
+  --raised:#f1eff2;
+  --quiet:#646169;
+  --ink:#201d22;
+  --sheet:#faf9fb;
+  --muted:#615e64;
+}
+.direct #sky {background:radial-gradient(ellipse at 0 0,#fa85bb0b,transparent 42%)}
+.direct #sky:before,.direct #sky:after {display:none}
+.direct .header.minimal {padding:6px 10px;min-height:56px;background:none;border:none;gap:4px}
+.minimal .i {width:21px;height:21px}
+.minimal .menuButton {position:relative}
+.minimal .alertDot {position:absolute;top:7px;right:7px;width:7px;height:7px;background:var(--rose);border-radius:50%}
+.minimal .conversationTitle {flex:1;min-width:0;font-size:1.02rem;letter-spacing:-.32px;font-weight:620;gap:5px}
+.conversationTitle .i {color:var(--rose);width:15px;height:15px}
+.direct .stream {gap:23px;padding:7px 21px 12px}
+.direct .date {padding:3px 0;color:var(--quiet);font-weight:500}
+.direct .bubble {max-width:82%;background:var(--raised);color:var(--ink);border-radius:22px;padding:11px 17px;line-height:1.5}
+.direct .message {line-height:1.58;font-size:1.025rem}
+.direct .message p+p {margin-top:12px}
+.direct .message .body :is(ul,ol) {padding-left:1.25em;margin:10px 0}
+.direct .message .body li+li {margin-top:6px}
+.direct .actions {gap:0;margin:2px 0 -6px -11px;color:var(--quiet)}
+.direct .actions button {padding:0 5px}
+.direct .actions .i {width:18px;height:18px}
+.direct .actions time {margin-left:auto;color:var(--quiet);font-size:.74rem;font-variant-numeric:tabular-nums}
+.direct .compose {
+  display:grid;
+  grid-template-columns:44px minmax(0,1fr) repeat(3,44px);
+  align-items:end;
+  background:var(--raised);
+  padding:5px;
+  border-radius:29px;
+  margin:4px 13px calc(13px + var(--bot));
+  border:1px solid color-mix(in srgb,var(--ink) 6%,transparent);
+  box-shadow:none;
+}
+.direct .compose:focus-within {border-color:color-mix(in srgb,var(--rose) 50%,transparent)}
+.direct .compose textarea {padding:11px 5px;line-height:22px;outline:none}
+.direct .compose textarea::placeholder {color:var(--quiet)}
+.direct .compose button {border-radius:50%}
+.direct .compose .providerButton::before {
+  content:"";width:27px;height:23px;
+  background:center/contain no-repeat url('./assets/deepseek.svg');
+}
+.direct .compose .providerButton:active {background:var(--chip)}
+@media(max-width:360px) {
+  .direct .compose textarea::placeholder {font-size:14px;letter-spacing:-.3px}
+}
+.direct .compose .i {width:23px;height:23px}
+.direct .compose .send {background:var(--rose);color:var(--surface)}
+.direct .compose .send:disabled {background:color-mix(in srgb,var(--ink) 15%,transparent);color:var(--ink);opacity:.7}
+.direct #clip {grid-column:1/-1}
+.direct #notice {background:var(--raised);color:var(--ink)}
+.direct .usageRow {padding:12px 0;border-bottom:1px solid var(--rule)}
+.direct dialog.drawer[open] {justify-content:flex-start;align-items:stretch}
+.drawer .sheet {
+  width:min(85vw,340px);max-height:100%;height:100%;margin:0;
+  border:0;border-radius:0 22px 22px 0;
+  padding:var(--top) 12px calc(12px + var(--bot));
+  animation:slideMenu .18s ease-out;
+}
+.drawer .sheet:before {display:none}
+.drawer .sheetHead {padding-left:11px}
+.drawer .sheetBody {padding-block:8px}
+.drawerRow {width:100%;justify-content:flex-start;gap:14px;font-weight:480;min-height:48px;padding:0 11px}
+.drawerRow span {text-align:left;flex:1}
+.drawerRow .i {color:var(--muted)}
+.drawerRow[data-act="openShared"] .i {color:var(--rose)}
+.drawer .heading {margin:22px 10px 4px;font-size:.8rem;color:var(--quiet)}
+.drawer .sheetFoot button {width:100%}
+@keyframes slideMenu {from {transform:translateX(-100%)} to {transform:none}}
+@media(min-width:601px) and (hover:hover) and (pointer:fine) {
+  .direct dialog.drawer[open] {justify-content:center;align-items:center}
+  .drawer .sheet {max-height:min(844px,100dvh);border-radius:22px}
+}
+@media(max-height:510px) {
+  .direct .header.minimal {min-height:46px;padding-block:1px}
+  .direct .compose {margin-block:2px calc(4px + var(--bot))}
+}
+@media(max-width:365px) {
+  .direct .stream {padding-inline:15px}
+  .direct .compose {margin-inline:7px}
+}
+
+/* Rose Tide uses the two original Desktop cloud banks. Crop instead of
+   stretching the clouds. Hue applies only to the artwork, never to text. */
+:root:not(.light) #phone.direct {
+  --surface:#0b1022;
+  --raised:#314574ac;
+  --sheet:#121e39ed;
+  --quiet:#b8c9e2;
+  --muted:#d2deee;
+  --ink:#fafbff;
+  --rose:#98caff;
+  --wall-filter:hue-rotate(-90deg) saturate(1.28);
+  --veil:#0609245c;
+  --input-bg:#192342bf;
+}
+:root:not(.light)[data-phone-sky="rose"] #phone.direct {
+  --surface:#0d0716;
+  --raised:#623656ad;
+  --sheet:#231624ed;
+  --quiet:#d8c0d4;
+  --muted:#ecd5e9;
+  --rose:#ffa1ca;
+  --wall-filter:none;
+  --veil:#14081952;
+  --input-bg:#2b1b30cf;
+}
+:root:not(.light) .direct #sky {
+  filter:var(--wall-filter);
+  pointer-events:none;
+  background:radial-gradient(ellipse at 14% 18%,#38102e,transparent 53%),
+             radial-gradient(ellipse at 90% 88%,#2c0d2b,transparent 43%),#0d0716;
+}
+:root:not(.light) .direct #sky::before,
+:root:not(.light) .direct #sky::after {
+  content:"";position:absolute;display:block;inset:-14%;
+  background:url(assets/cloud1.webp) 45% center / cover no-repeat;
+  opacity:.79;animation:chatTide 14s ease-in-out -5s infinite alternate;
+}
+:root:not(.light) .direct #sky::after {
+  background:url(assets/cloud3.webp) 63% center / cover no-repeat;
+  opacity:.67;animation:chatCurl 11s ease-in-out -3s infinite alternate;
+}
+@keyframes chatTide {
+  from {transform:translate3d(-7%,4%,0) rotate(-4deg)}
+  to {transform:translate3d(7%,-4%,0) rotate(4deg) scale(1.08)}
+}
+@keyframes chatCurl {
+  from {transform:translate3d(8%,-2%,0) scale(1.08) rotate(4deg)}
+  to {transform:translate3d(-7%,5%,0) rotate(-6deg)}
+}
+:root:not(.light) .direct #page {
+  background:radial-gradient(circle at 4% 23%,#ffffff94 .5px,transparent 1.35px),
+             radial-gradient(circle at 21% 8%,#fffb .55px,transparent 1.4px),
+             radial-gradient(circle at 72% 11%,#fff6 .6px,transparent 1.5px),
+             radial-gradient(circle at 34% 31%,#fff9 .65px,transparent 1.4px),
+             radial-gradient(circle at 84% 42%,#fff7 .45px,transparent 1.1px),
+             radial-gradient(circle at 10% 47%,#fffb .65px,transparent 1.55px),
+             radial-gradient(circle at 66% 53%,#fff5 .5px,transparent 1.3px),
+             radial-gradient(circle at 62% 72%,#fff8 .45px,transparent 1.25px),
+             radial-gradient(circle at 19% 77%,#fff9 .65px,transparent 1.5px),
+             radial-gradient(circle at 87% 81%,#fff6 .5px,transparent 1.4px),
+             radial-gradient(circle at 43% 89%,#fffb .45px,transparent 1.25px),
+             linear-gradient(180deg,#08041b20,transparent 16%,transparent 86%,#05030d33),var(--veil);
+}
+:root:not(.light) .direct .compose {background:var(--input-bg)}
+:root:not(.light) .direct :is(.compose,.bubble) {box-shadow:inset 0 0 0 1px #fff1}
+:root:not(.light) .direct .bubble {background:var(--raised)}
+:root:not(.light) .direct .sheetFoot .primary {background:var(--rose);color:var(--surface)}
+:root:not(.light) .direct .drawer::backdrop {background:#03030b50}
+:root:not(.light) .direct .drawer .sheet {background:color-mix(in srgb,var(--sheet) 92%,transparent)}
+:root:not(.light) .direct .message {text-shadow:0 1px 3px #07081754}
+:root:not(.light) .direct #notice {background:var(--surface)}
+
+/* iPhone browser and standalone. #page owns the top inset once. The drawer
+   is a top-layer dialog, so its own sheet handles the inset separately. */
+:root {
+  --safe-left:env(safe-area-inset-left,0px);
+  --safe-right:env(safe-area-inset-right,0px);
+}
+body, dialog {
+  position:fixed;
+  inset:var(--offset,0px) 0 auto;
+  height:var(--height,100dvh);
+}
+#phone {--chrome:var(--surface,var(--base))}
+#page {padding-inline:var(--safe-left) var(--safe-right)}
+#page::before {
+  content:"";
+  position:absolute;
+  inset:0 0 auto;
+  height:var(--top);
+  background:var(--chrome);
+  pointer-events:none;
+}
+#page > .header, .drawer .sheetHead {
+  position:relative;
+  background:var(--chrome);
+  filter:none;
+  backdrop-filter:none;
+  -webkit-backdrop-filter:none;
+  mask-image:none;
+  -webkit-mask-image:none;
+  text-shadow:none;
+}
+#page > .header::before {
+  content:"";
+  position:absolute;
+  inset:0 calc(-1 * var(--safe-right)) 0 calc(-1 * var(--safe-left));
+  background:var(--chrome);
+  z-index:-1;
+}
+#phone nav {padding-inline:calc(4px + var(--safe-left)) calc(4px + var(--safe-right))}
+dialog {padding-inline:var(--safe-left) var(--safe-right)}
+.drawer .sheet {max-width:100%}
+.drawer .sheetHead::before {
+  content:"";
+  position:absolute;
+  inset:calc(-1 * var(--top)) -12px 0;
+  background:var(--chrome);
+  z-index:-1;
+}
+.drawer .sheetHead, #page > .header {isolation:isolate}
+/* Keep a paused drawer fully on-screen and shield text from the transcript. */
+.still .drawer .sheet, .paused .drawer .sheet {animation:none}
+:root:not(.light) .direct .drawer .sheet {background:var(--chrome)}
+
+/* Preserve the Desktop clouds and motion, with a neutral palette in Main. */
+:root:not(.light):not([data-phone-sky]) #phone.direct,
+:root:not(.light)[data-phone-sky="mono"] #phone.direct {
+  --surface:#090909; --chrome:#101010;
+  --raised:#2d2d2de0;
+  --sheet:#181818f5;
+  --quiet:#c9c9c9;
+  --muted:#dedede;
+  --ink:#fafafa;
+  --rose:#efefef;
+  --wall-filter:grayscale(1) brightness(1.12);
+  --veil:#00000035;
+  --input-bg:#202020ed;
+}
+
+#phone .horizon {display:none}
+:root:not(.light) #phone.direct .horizon {
+  display:block;position:absolute;pointer-events:none;z-index:-1;
+  width:min(100%,130dvh);height:auto;aspect-ratio:100/68;inset:50% auto auto 50%;
+  transform:translate(-50%,-50%);opacity:.94;
+}
+:root:not(.light) #phone.direct .message {text-shadow:0 1px 4px #000,0 0 10px #0009}
+
+/* When using a private plate, leave its black level and original colors intact. */
+/* Black while decoding. Keep the approved still under the transparent
+   canvas for slow GPUs, failed context creation and context loss.
+   Match horizon.ts: cover, then zoom 1.10 about (442,820) on 899x1750. */
+:root:not(.light) #phone.direct.reference-sky #sky {
+  inset:50% auto auto 50%;
+  width:max(100%,calc(var(--height,100dvh) * 899 / 1750));
+  height:auto;aspect-ratio:899 / 1750;
+  transform:translate(-50%,-50%) scale(1.10);
+  transform-origin:49.16574% 46.85714%;
+  filter:none;
+  background:url('./assets/night-sky.png') center / cover no-repeat;
+}
+:root:not(.light) #phone.direct.reference-sky #sky::before,
+:root:not(.light) #phone.direct.reference-sky #sky::after {content:none}
+:root:not(.light) #phone.direct.reference-sky {background:#000;--chrome:#000;--surface:#000}
+:root:not(.light) #phone.direct.reference-sky #page {background:none}
+:root:not(.light) #phone.direct.reference-sky .horizon {opacity:1;top:45.51%}
+:root:not(.light) #phone.direct.full-sky .horizon {
+  width:100%;height:100%;aspect-ratio:auto;inset:0;transform:none;
+}
+
+/* Scope the dark, quiet surface to the route picker. Its image reuses the
+   wallpaper texture. No additional WebGL context, blur or animated layers. */
+.direct dialog:has(#picker)::backdrop {background:linear-gradient(#0006,#000b 60%,#000d)}
+.direct .sheet:has(#picker) {
+  --muted:#bdbdc4;--ink:#f5f5f7;--sheet:#111113;
+  --rule:#ffffff20;color:var(--ink);color-scheme:dark;
+  background:linear-gradient(90deg,#09090afe 0%,#09090adb 37%,#09090a20 82%,#09090ac7),
+    linear-gradient(180deg,#09090a40 0,#09090a20 56px,#09090a 119px),
+    url('./assets/night-sky.png') right 15px top -124px/192px auto no-repeat,#09090a;
+  border:1px solid #fff3;border-bottom:0;
+  border-radius:29px 29px 0 0;
+  box-shadow:0 -20px 60px #0006,inset 0 1px 0 #ffffff0b;
+  padding-inline:18px;
+}
+.direct .sheet:has(#picker)::before {background:#ffffff4a;width:34px}
+.direct .sheet:has(#picker) .sheetHead {padding-top:14px;min-height:56px}
+.direct .sheet:has(#picker) h2 {font-size:clamp(18px,5vw,22px);letter-spacing:-.035em}
+.direct .sheet:has(#picker) .sheetHead button {color:white;background:#101012bb;border:1px solid #ffffff20;border-radius:50%;margin-right:0}
+#picker {padding:1px 0 4px;line-height:1.4;font-size:.94rem}
+#picker .routeScope {margin:0 0 19px;color:#c2c2c8;font-size:.84rem;letter-spacing:.01em}
+#picker .routeFields {border:1px solid #ffffff1f;border-radius:19px;background:linear-gradient(150deg,#19191bf7,#101012fb);padding-inline:15px}
+#picker .routeField {position:relative;display:grid;gap:1px;padding-block:10px;min-height:65px}
+#picker .routeField+.routeField {border-top:1px solid #ffffff16}
+#picker .routeField span {font-size:.77rem;color:#aaaab2;line-height:1.5}
+#picker .routeField .select {
+  appearance:none;-webkit-appearance:none;border:0;color:#fafafa;background:transparent;
+  font:inherit;font-size:16px;font-weight:500;border-radius:0;width:100%;min-width:0;
+  height:100%;min-height:46px;margin-top:-21px;padding:21px 26px 0 0;text-overflow:ellipsis;
+}
+#picker .routeField:focus-within span {color:#fff}
+#picker .routeField .i {position:absolute;right:0;top:calc(50% - 8px);width:17px;height:17px;color:#cfcfd4;pointer-events:none}
+#picker .routeField:has(:disabled) .i {visibility:hidden}
+#routeStatus {font-size:.83rem;line-height:1.4;margin:12px 2px}
+#routeStatus:empty {display:none}
+#picker .routeActions {display:grid;grid-template-columns:1fr 1.36fr;gap:10px;margin-top:18px}
+#picker .routeActions button {min-height:47px;gap:7px;font-weight:600;border-radius:24px}
+#picker .routeActions .i {width:16px;height:16px}
+#picker .routeActions .actionBtn {background:transparent;color:#ededf1;border:1px solid #ffffff36}
+#picker .routeActions .primary {color:#09090b;background:#f2f2f3}
+#picker .routeActions .primary:disabled {color:#b1b1b7;background:#29292d;opacity:1}
+@media(max-height:510px) {
+  .direct .sheet:has(#picker) .sheetHead {min-height:44px;padding-top:0}
+  #picker .routeField {padding-block:5px;min-height:55px}
+  #picker .routeScope {margin-bottom:10px}
+  #picker .routeActions {margin-top:9px}
+}
