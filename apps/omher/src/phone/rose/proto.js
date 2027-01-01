@@ -71,6 +71,11 @@ function launchShared(){
 for(const event of ['pointerdown','keydown','hashchange','wheel']){
  window.addEventListener(event,cancelLaunch,{once:true,capture:true})
 }
+// Never pass a URL-supplied personal thread to the native store. Only the
+// row confirmed by the same-origin pin endpoint may become a writable chat.
+function sharedRoute(bot,session){
+ return bot==='default'&&!!L.pinnedId&&session===L.pinnedId&&session!=='main'
+}
 function render(){
  launchShared()
  const prior=path
@@ -78,9 +83,15 @@ function render(){
  path=target||'home';sheet=new URLSearchParams(args).get('sheet')||''
  parts=path.split('/');base=parts[0];id=parts[1]||'h';thread=parts[2]||'main'
  if(!['home','fleet','watch','chat','needs','settings','profile'].includes(base)){go('home',true);return}
+ if((base==='chat'&&(!sharedRoute(id,thread)||parts.length!==3))||
+    (base==='watch'&&(id==='default'||id.startsWith('fleet:nuc1:')))){
+  if(L.pinnedId)return go('chat/default/'+L.pinnedId,true)
+  history.replaceState(null,'',location.pathname+location.search)
+  launch='waiting';return render()
+ }
  if(['watch','chat'].includes(base)&&L.store.getState().botsRead&&!L.known(id)){go('home',true);return}
- if(base==='watch'&&L.writable(id)){go('chat/'+id+'/'+thread,true);return}
- if(base==='chat'&&L.store.getState().botsRead&&!L.writable(id)){go('watch/'+id,true);return}
+ if(base==='watch'&&L.writable(id)){go('home',true);return}
+ if(base==='chat'&&L.store.getState().botsRead&&!L.writable(id)){go('home',true);return}
  if(parts.length>4||parts[3]&&!/^[a-zA-Z0-9_.-]+$/.test(parts[3])||!/^[a-zA-Z0-9_.:-]+$/.test(thread)){go('home',true);return}
  chatKey=id+'/'+thread
  if(prior!==path){if($('.scroll'))scrolls[prior]=$('.scroll').scrollTop;if(playing){speechSynthesis.cancel();playing=false}file=null}
@@ -100,7 +111,7 @@ function render(){
   }
  }
  navigation()
- if(sheet&&(!hold||sheet==='threads'))showSheet()
+ if(sheet&&!hold)showSheet()
  document.title=(base==='chat'||base==='watch'?L.name(id):base==='profile'?'Profile':tabs.find(t=>t[0]===base)?.[2]||'Chats')+' · omher'
 }
 function navigation(){
@@ -165,14 +176,14 @@ function homeList(){
  const matches=s=>!q||s.toLowerCase().includes(q.toLowerCase())
  let h=''
  const head=L.hermes()
- if(head&&homeFilter!=='Reviewers'&&!(homeFilter==='Offline'&&botOnline(head))&&!(homeFilter==='Working'&&!botOnline(head))){
+ if(head?.name==='default'&&homeFilter!=='Reviewers'&&!(homeFilter==='Offline'&&botOnline(head))&&!(homeFilter==='Working'&&!botOnline(head))){
   const pinned=head.name==='default'
   const name=pinned?'Retarded Hermes':head.display_name
   const text=pinned?'':lastText(head)
   if(matches(name+' '+text)){
    const bold=text.split(/(?<=[.!?])\s/)[0].slice(0,90)
    const rest=text.slice(bold.length).trim()
-   h+=btn(head.name==='default'?'openShared':'goto:chat/'+head.name+'/main','<div class="row">'+avatarFor(head.name,botOnline(head))+'<div class="grow"><strong>'+E(name)+'</strong><div class="smallBadge rose">'+ic('pin')+'Pinned · '+E(machineLabel(head))+'</div></div><time>'+E(head.name==='default'?'':lastTime(head))+'</time></div>'+(text?'<p class="clamp">'+(bold?'<b>'+E(bold)+'</b> ':'')+E(rest.slice(0,220))+'</p>':pinned?'':'<p class="muted">No messages yet.</p>'),'featured')
+   h+=btn('openShared','<div class="row">'+avatarFor(head.name,botOnline(head))+'<div class="grow"><strong>'+E(name)+'</strong><div class="smallBadge rose">'+ic('pin')+'Pinned · '+E(machineLabel(head))+'</div></div><time>'+E(head.name==='default'?'':lastTime(head))+'</time></div>'+(text?'<p class="clamp">'+(bold?'<b>'+E(bold)+'</b> ':'')+E(rest.slice(0,220))+'</p>':pinned?'':'<p class="muted">No messages yet.</p>'),'featured')
   }
  }
  const dot=all.find(b=>L.kindOf(b.name)==='dot')
@@ -222,24 +233,8 @@ function homeList(){
  return h||'<div class="empty">'+ic('search')+'<h2>No matching chats</h2>'+btn('clear','Show all chats','outline')+'</div>'
 }
 // Writable destination: the Retarded Hermes chat. Other bots and fleet sessions are watch only.
-const chatBot=()=>id
-const chatThread=()=>thread==='main'?null:thread
-const chatKeyOf=()=>thread==='main'?id:L.threadKey(id,thread)
-const threadList=()=>{
- const rows=L.store.getState().threads[id]||[]
- const main={id:'main',name:'Default chat',preview:L.plain(lastOf(id)||'').slice(0,90),time:''}
- const listed=[main,...rows.map(r=>({id:r.thread,name:id==='default'&&r.thread===L.pinnedId?'Retarded Hermes':r.title||'Thread',preview:L.plain(r.preview||''),time:L.clock(r.last||r.started_at),running:r.running}))]
- if(rows.length)return listed
- const feed=L.fleet().feed
- const nuc=feed&&feed.machines.find(m=>m.id==='nuc1')
- const sessions=(nuc&&nuc.sessions||[]).filter(s=>s.source==='local'&&s.title).sort((a,b)=>(b.updated||0)-(a.updated||0)).slice(0,12)
- return listed.concat(sessions.map(s=>({id:'sess:'+s.id,name:s.title,preview:L.plain(s.preview||'').slice(0,90),time:L.clock(s.updated),session:true})))
-}
-function lastOf(bot){
- const c=L.chatOf(bot);const items=c?.items||[]
- for(let i=items.length-1;i>=0;i--){if(items[i].kind==='assistant')return items[i].text}
- return ''
-}
+const chatThread=()=>thread
+const chatKeyOf=()=>L.threadKey(id,thread)
 const selectedModel=()=>{
  const c=L.chatOf(chatKeyOf())||L.chatOf(id)
  const name=c?.model||L.bots().find(b=>b.name===id)?.model||'DeepSeek V4.1 Flash 1214'
@@ -319,16 +314,15 @@ function fit(){
 function chatHeader(top){
  const count=issues().length
  const menu=btn('sheet:drawer',ic('menu')+(count?'<span class="alertDot"></span>':''),'menuButton','Menu'+(count?', '+count+' needs attention':''))
- const heading=btn('sheet:threads','<span class="ellip">'+E(top)+'</span>'+ic('down'),'conversationTitle','Threads · '+E(top))
- return '<header class="header chat minimal">'+menu+heading+btn('create',ic('compose'),'','New thread')+'</header>'
+ const heading='<span class="conversationTitle ellip" style="text-align:center">'+E(top)+'</span>'
+ return '<header class="header chat minimal">'+menu+heading+btn('sheet:model',ic('tune'),'','Model and reasoning')+'</header>'
 }
 function drawer(){
  const pending=issues().length
  const command=(act,icon,label,value='')=>btn(act,ic(icon)+'<span class="ellip">'+E(label)+'</span>'+(value?'<small>'+E(value)+'</small>':''),'drawerRow')
- const recent=threadList().filter(t=>t.id!=='main'&&t.id!==L.pinnedId&&!t.session).slice(0,6)
  return [
   command('openShared','pin','Retarded Hermes'),
-  command('goto:home','chats','Chats'),
+  command('goto:home','agents','Agents & reviewers'),
   command('goto:fleet','layers','Fleet Watch'),
   command('goto:needs','bell','Approvals & questions',pending?String(pending):''),
   command('sheet:usage','usage','Usage'),
@@ -336,9 +330,6 @@ function drawer(){
   title('Conversation'),
   command('sheet:model','stars',selectedModel()[0]),
   command('sheet:work','activity','Work log'),
-  title('Recent chats'),
-  ...recent.map(t=>command('thread:'+t.id,t.id===thread?'check':'chat',t.name)),
-  command('sheet:threads','history','All threads'),
  ].join('')
 }
 function usageBody(data){
@@ -375,7 +366,7 @@ function chat(){
  const m=b?L.machineOf(b.name):null
  const off=!!b&&!direct&&!botOnline(b)
  const agent=parts[3]
- const top=direct?(id==='default'&&thread===L.pinnedId?'Retarded Hermes':threadList().find(t=>t.id===thread)?.name||'Default chat'):agent?'Subagent '+agent:'Watch only'
+ const top=direct?'Retarded Hermes':agent?'Subagent '+agent:'Watch only'
  const back=thread.startsWith('job')||base==='watch'&&thread.startsWith('job')?'fleet':'home'
  const head=direct?chatHeader(top):'<header class="header chat">'+btn('goto:'+back,ic('left'),'','Back')+avatarFor(id,!off)+row('<strong>'+E(L.name(id))+'</strong>',E(top))+btn('sheet:work',ic('activity'),'','Open work log')+'</header>'
  if(off){
@@ -389,7 +380,7 @@ function toEnd(){const s=$('.stream');if(s){$('#jump').hidden=true;s.scrollTop=s
 function send(){
  const msg=$('#input')?.value.trim()||''
  if(!msg&&!file)return
- if(!L.writable(id)||base!=='chat')return
+ if(!sharedRoute(id,thread)||!L.writable(id)||base!=='chat')return
  const text=msg
  delete state.drafts[chatKey];save()
  const a=L.store.actions
@@ -398,11 +389,9 @@ function send(){
    const f=file
    file=null
    const chips=L.chipsFor([f],0)
-   if(thread!=='main')await a.threadSendWithFiles(id,thread,text,chips)
-   else await a.sendWithFiles(text,chips)
+   await a.threadSendWithFiles(id,thread,text,chips)
    return
-  } else if(thread!=='main')await a.threadSend(id,thread,text)
-   else await a.send(text)
+  } else await a.threadSend(id,thread,text)
  }
  void goSend().catch(e=>toast(String(e&&e.message||e||'Not sent')))
  render();toEnd()
@@ -701,13 +690,13 @@ function sheetFrame(name,body,foot=''){
  $('#sheetTitle').focus({preventScroll:true})
 }
 function showSheet(){
- if(['model','attach','threads','voice','drawer','usage','message'].includes(sheet)&&base!=='chat'&&!(base==='watch'&&sheet==='message'))return dismiss()
+ if(['model','attach','voice','drawer','usage','message'].includes(sheet)&&base!=='chat'&&!(base==='watch'&&sheet==='message'))return dismiss()
  const f=sheetFrame
  switch(sheet){
   case 'model':
    return f('Choose model',modelChooser(),'<div class="line reason">'+row('Reasoning')+'<select aria-label="Reasoning" class="select" id="effort">'+options(['None','Minimal','Low','Medium','High','Extra high','Max'],state.efforts[chatKey]||'Low')+'</select></div>')
   case 'drawer':
-   return f('Menu',drawer(),btn('create',ic('compose')+'New thread','primary'))
+   return f('Menu',drawer())
   case 'usage':return usageSheet()
   case 'review':{
    const issue=liveIssues().find(item=>encodeURIComponent(item.key)===reviewKey)
@@ -718,11 +707,6 @@ function showSheet(){
   case 'voice':
   case 'defaultVoice':
    return f('Keyboard dictation','<p>Tap the microphone on your phone keyboard to dictate. Check the text before you send it. To hear a reply, tap the speaker below it.</p>',sheet==='voice'?btn('keyboard','Open keyboard','primary'):btn('dismiss','Done','primary'))
-  case 'threads':
-   return f('Threads',threadList().map(t=>{
-    const latest=state.lines['h/'+t.id]?.at(-1)
-    return btn('thread:'+t.id,ic(t.id===thread?'check':'chats')+row('<b>'+E(t.name)+'</b>',E(latest?.text.slice(0,68)||t.preview))+'<time>'+E(latest?.time||t.time)+'</time>','choice'+(t.id===thread?' on':'')).replace('<button','<button aria-pressed="'+(t.id===thread)+'"')
-   }).join(''),btn('create',ic('plus')+'New thread','primary'))
   case 'attach':return f('Attach',choose('pick:photo','photo','Photo library')+choose('pick:camera','camera','Take a photo')+choose('pick:file','file','Browse files')+'')
   case 'work':return f('Work log',workLog())
   case 'message':return f('Message actions',choose('sheet:work','activity','Open work log'))
@@ -737,7 +721,8 @@ function showSheet(){
 }
 
 function draft(s){
- const key=base==='chat'?chatKey:'h/main'
+ if(!L.pinnedId)return toast('Open Retarded Hermes first')
+ const key='default/'+L.pinnedId
  state.drafts[key]=(state.drafts[key]?state.drafts[key]+'\n':'')+s
  save();go('chat/'+key,true);$('#input').focus();toEnd()
 }
@@ -747,6 +732,7 @@ function act(action,el){
  switch(name){
   case 'openShared':{
    const before=location.hash
+   if(L.pinnedId){go('chat/default/'+L.pinnedId,!!sheet);break}
    void L.sharedThread().then(row=>{
     if(location.hash!==before)return
     if(!row)return toast('Shared conversation unavailable')
@@ -777,11 +763,6 @@ function act(action,el){
   case 'model':state.models[chatKey]=+v;save();dismiss();break
   case 'resetModel':delete state.models[chatKey];delete state.efforts[chatKey];save();provider='All';modelQ='';showSheet();break
   case 'resetSearch':provider='All';modelQ='';showSheet();break
-  case 'thread':if(String(v).startsWith('sess:'))go('watch/fleet:nuc1:'+String(v).slice(5),true);else go('chat/'+id+'/'+v,true);break
-  case 'create':{
-   void L.store.actions.newThread(id).then(k=>{if(k)go('chat/'+id+'/'+k,true)}).catch(e=>toast(String(e)))
-   break
-  }
   case 'copy':case 'listen':{
    const body=el.closest('.message').querySelector('.body')
    if(name==='copy'){

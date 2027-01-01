@@ -15,11 +15,12 @@ it("retains the complete machine and stream target on a fleet tap", () => {
   expect(go).toHaveBeenCalledWith("watch/fleet:nuc3:run-7/job41", false);
 });
 
-it("keeps a saved session distinct from an ordinary thread", () => {
+it("ignores old thread switch and create actions", () => {
   const go = vi.fn();
-  tap("thread:sess:record-9", { go, id: "h" });
-  tap("thread:main", { go, id: "h" });
-  expect(go.mock.calls).toEqual([["watch/fleet:nuc1:record-9", true], ["chat/h/main", true]]);
+  tap("thread:sess:record-9", { go, id: "default" });
+  tap("thread:main", { go, id: "default" });
+  tap("create", {go,id:"default"});
+  expect(go).not.toHaveBeenCalled();
 });
 
 it("expands the selected lead only and collapses it without losing its row", () => {
@@ -62,6 +63,7 @@ it("opens only the matched shared thread and ignores late navigation", async () 
   tap("openShared", view);
   await Promise.resolve();
   expect(go).toHaveBeenCalledWith("chat/default/local-a", false);
+  Object.assign(view.L,{pinnedId:''});
   tap("openShared", view);
   await Promise.resolve();
   expect(toast).toHaveBeenCalledOnce();
@@ -133,14 +135,15 @@ it("hides account fields and expired percentages from the usage drawer", () => {
   expect(html).not.toMatch(/private|72%/);
 });
 
-it("uses the short shared name only for the matched ID and leaves the thread keys intact", () => {
-  const code = source.slice(source.indexOf("const threadList="), source.indexOf("function lastOf"));
-  const threads = { default: [
-    {thread:"local-pin",title:"Retarded Hermes Main"},
-    {thread:"local-other",title:"Other Main"},
-  ]};
-  const L = { pinnedId:"local-pin", store:{getState:()=>({threads})}, plain:String, clock:()=>"" };
-  const rows = runInNewContext(code+"\nthreadList()", {id:"default",L,lastOf:()=>""});
-  expect(rows[1]).toMatchObject({id:"local-pin",name:"Retarded Hermes"});
-  expect(rows[2]).toMatchObject({id:"local-other",name:"Other Main"});
+it("accepts only the confirmed personal thread", () => {
+  const code = source.slice(source.indexOf("function sharedRoute("), source.indexOf("function render()"));
+  const L = {pinnedId:"local-pin"};
+  const allowed = runInNewContext(code+"\nsharedRoute", {L});
+  expect(allowed("default", "local-pin")).toBe(true);
+  expect(allowed("default", "main")).toBe(false);
+  expect(allowed("default", "local-other")).toBe(false);
+  expect(allowed("worker", "local-pin")).toBe(false);
+  L.pinnedId="";
+  expect(allowed("default", "local-pin")).toBe(false);
+  expect(source).not.toMatch(/\.newThread\(|sheet:threads|goto:chat\/h\//);
 });
