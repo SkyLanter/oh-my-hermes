@@ -438,3 +438,18 @@ dialog {padding-inline:var(--safe-left) var(--safe-right)}
 /* Keep a paused drawer fully on-screen and shield text from the transcript. */
 .still .drawer .sheet, .paused .drawer .sheet {animation:none}
 :root:not(.light) .direct .drawer .sheet {background:var(--chrome)}
+
+/* Preserve the Desktop clouds and motion, with a neutral palette in Main. */
+:root:not(.light):not([data-phone-sky]) #phone.direct,
+:root:not(.light)[data-phone-sky="mono"] #phone.direct {
+  --surface:#090909; --chrome:#101010;
+  --raised:#2d2d2de0;
+  --sheet:#181818f5;
+  --quiet:#c9c9c9;
+  --muted:#dedede;
+  --ink:#fafafa;
+  --rose:#efefef;
+  --wall-filter:grayscale(1) brightness(1.12);
+  --veil:#00000035;
+  --input-bg:#202020ed;
+}
