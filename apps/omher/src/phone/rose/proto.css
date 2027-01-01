@@ -313,3 +313,75 @@ body{background:transparent}
   .direct .stream {padding-inline:15px}
   .direct .compose {margin-inline:7px}
 }
+
+/* Rose Tide uses the two original Desktop cloud banks. Crop instead of
+   stretching the clouds. Hue applies only to the artwork, never to text. */
+:root:not(.light) #phone.direct {
+  --surface:#0b1022;
+  --raised:#314574ac;
+  --sheet:#121e39ed;
+  --quiet:#b8c9e2;
+  --muted:#d2deee;
+  --ink:#fafbff;
+  --rose:#98caff;
+  --wall-filter:hue-rotate(-90deg) saturate(1.28);
+  --veil:#0609245c;
+  --input-bg:#192342bf;
+}
+:root:not(.light)[data-phone-sky="rose"] #phone.direct {
+  --surface:#0d0716;
+  --raised:#623656ad;
+  --sheet:#231624ed;
+  --quiet:#d8c0d4;
+  --muted:#ecd5e9;
+  --rose:#ffa1ca;
+  --wall-filter:none;
+  --veil:#14081952;
+  --input-bg:#2b1b30cf;
+}
+:root:not(.light) .direct #sky {
+  filter:var(--wall-filter);
+  pointer-events:none;
+  background:radial-gradient(ellipse at 14% 18%,#38102e,transparent 53%),
+             radial-gradient(ellipse at 90% 88%,#2c0d2b,transparent 43%),#0d0716;
+}
+:root:not(.light) .direct #sky::before,
+:root:not(.light) .direct #sky::after {
+  content:"";position:absolute;display:block;inset:-14%;
+  background:url(assets/cloud1.webp) 45% center / cover no-repeat;
+  opacity:.79;animation:chatTide 14s ease-in-out -5s infinite alternate;
+}
+:root:not(.light) .direct #sky::after {
+  background:url(assets/cloud3.webp) 63% center / cover no-repeat;
+  opacity:.67;animation:chatCurl 11s ease-in-out -3s infinite alternate;
+}
+@keyframes chatTide {
+  from {transform:translate3d(-7%,4%,0) rotate(-4deg)}
+  to {transform:translate3d(7%,-4%,0) rotate(4deg) scale(1.08)}
+}
+@keyframes chatCurl {
+  from {transform:translate3d(8%,-2%,0) scale(1.08) rotate(4deg)}
+  to {transform:translate3d(-7%,5%,0) rotate(-6deg)}
+}
+:root:not(.light) .direct #page {
+  background:radial-gradient(circle at 4% 23%,#ffffff94 .5px,transparent 1.35px),
+             radial-gradient(circle at 21% 8%,#fffb .55px,transparent 1.4px),
+             radial-gradient(circle at 72% 11%,#fff6 .6px,transparent 1.5px),
+             radial-gradient(circle at 34% 31%,#fff9 .65px,transparent 1.4px),
+             radial-gradient(circle at 84% 42%,#fff7 .45px,transparent 1.1px),
+             radial-gradient(circle at 10% 47%,#fffb .65px,transparent 1.55px),
+             radial-gradient(circle at 66% 53%,#fff5 .5px,transparent 1.3px),
+             radial-gradient(circle at 62% 72%,#fff8 .45px,transparent 1.25px),
+             radial-gradient(circle at 19% 77%,#fff9 .65px,transparent 1.5px),
+             radial-gradient(circle at 87% 81%,#fff6 .5px,transparent 1.4px),
+             radial-gradient(circle at 43% 89%,#fffb .45px,transparent 1.25px),
+             linear-gradient(180deg,#08041b20,transparent 16%,transparent 86%,#05030d33),var(--veil);
+}
+:root:not(.light) .direct .compose {background:var(--input-bg)}
+:root:not(.light) .direct :is(.compose,.bubble) {box-shadow:inset 0 0 0 1px #fff1}
+:root:not(.light) .direct .bubble {background:var(--raised)}
+:root:not(.light) .direct .sheetFoot .primary {background:var(--rose);color:var(--surface)}
+:root:not(.light) .direct .drawer::backdrop {background:#03030b50}
+:root:not(.light) .direct .drawer .sheet {background:color-mix(in srgb,var(--sheet) 92%,transparent)}
+:root:not(.light) .direct .message {text-shadow:0 1px 3px #07081754}
+:root:not(.light) .direct #notice {background:var(--surface)}
