@@ -483,9 +483,45 @@ fn b64_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+// Never serve a private session ID. Locate it among the default bot's
+// already-listed thread IDs and return only the index into that request.
+fn shared_index(pin:&str, ids:&[String]) -> Option<usize> {
+    let hex=pin.trim().strip_prefix("local-")?;
+    if hex.len()!=64 || !hex.bytes().all(|b|b.is_ascii_hexdigit()) || ids.len()>128 {return None}
+    let mut matches=ids.iter().enumerate().filter(|(_,id)|id.as_str()==pin.trim());
+    let (index,_) = matches.next()?;
+    matches.next().is_none().then_some(index)
+}
+
+#[test]
+fn shared_index_never_guesses_or_returns_a_duplicate(){
+    let pin=format!("local-{}", "a".repeat(64));
+    let ids=vec!["other".into(),pin.clone()];
+    assert_eq!(shared_index(&pin,&ids),Some(1));
+    assert_eq!(shared_index(&pin,&ids[..1]),None);
+    assert_eq!(shared_index("",&ids),None);
+    assert_eq!(shared_index("other",&ids),None);
+    assert_eq!(shared_index(&pin,&[pin.clone(),pin.clone()]),None);
+}
+
 fn rose_route(c: &mut TcpStream, method: &str, path: &str, h: &HashMap<String, String>, mut rest: Vec<u8>, cfg: &Cfg) -> std::io::Result<()> {
     let pure = path.split('?').next().unwrap_or("");
     match (method, pure) {
+        ("POST", "/rose/shared-thread") => {
+            if h.get("origin")!=Some(&cfg.live_origin) || h.get("content-type").map(String::as_str)!=Some("application/json") {
+                return respond(c,403,"application/json",b"null");
+            }
+            let Some(len)=h.get("content-length").and_then(|s|s.parse::<usize>().ok()).filter(|len|(2..=16384).contains(len)) else {
+                return respond(c,400,"application/json",b"null");
+            };
+            let received=rest.len().min(len);
+            rest.resize(len,0);
+            c.read_exact(&mut rest[received..])?;
+            let ids:Vec<String>=serde_json::from_slice(&rest).unwrap_or_default();
+            let selected=cfg.hermes_home.parent().and_then(|d|fs::read_to_string(d.join("main-thread.txt")).ok())
+                .and_then(|pin|shared_index(&pin,&ids));
+            respond(c,200,"application/json",json!(selected).to_string().as_bytes())
+        }
         ("GET", "/rose/fleet") => {
             let v = fleet(cfg);
             respond(c, 200, "application/json", v.to_string().as_bytes())

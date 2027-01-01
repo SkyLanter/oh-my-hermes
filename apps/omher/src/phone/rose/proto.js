@@ -143,11 +143,11 @@ function homeList(){
  let h=''
  const head=L.hermes()
  if(head&&homeFilter!=='Reviewers'&&!(homeFilter==='Offline'&&botOnline(head))&&!(homeFilter==='Working'&&!botOnline(head))){
-  const text=lastText(head)
+  const text=head.name==='default'?'Retarded Hermes Main':lastText(head)
   if(matches(head.display_name+' '+text)){
    const bold=text.split(/(?<=[.!?])\s/)[0].slice(0,90)
    const rest=text.slice(bold.length).trim()
-   h+=btn('goto:chat/'+head.name+'/main','<div class="row">'+avatarFor(head.name,botOnline(head))+'<div class="grow"><strong>'+E(head.display_name)+'</strong><div class="smallBadge rose">'+ic('pin')+'Pinned · '+E(machineLabel(head))+'</div></div><time>'+E(lastTime(head))+'</time></div>'+(text?'<p class="clamp">'+(bold?'<b>'+E(bold)+'</b> ':'')+E(rest.slice(0,220))+'</p>':'<p class="muted">No messages yet.</p>'),'featured')
+   h+=btn(head.name==='default'?'openShared':'goto:chat/'+head.name+'/main','<div class="row">'+avatarFor(head.name,botOnline(head))+'<div class="grow"><strong>'+E(head.display_name)+'</strong><div class="smallBadge rose">'+ic('pin')+'Pinned · '+E(machineLabel(head))+'</div></div><time>'+E(head.name==='default'?'':lastTime(head))+'</time></div>'+(text?'<p class="clamp">'+(bold?'<b>'+E(bold)+'</b> ':'')+E(rest.slice(0,220))+'</p>':'<p class="muted">No messages yet.</p>'),'featured')
   }
  }
  const dot=all.find(b=>L.kindOf(b.name)==='dot')
@@ -690,6 +690,15 @@ function act(action,el){
  // The remainder is the intact control value, including fleet and session IDs.
  const [name,v]=action.split(/:([\s\S]*)/,2)
  switch(name){
+  case 'openShared':{
+   const before=location.hash
+   void L.sharedThread().then(row=>{
+    if(location.hash!==before)return
+    if(!row)return toast('Shared conversation unavailable')
+    go('chat/default/'+row.thread,false)
+   }).catch(()=>{if(location.hash===before)toast('Shared conversation unavailable')})
+   break
+  }
   case 'goto':go(v,!!sheet);break
   case 'sheet':if(v==='model'){modelQ='';provider='All'}show(v);break
   case 'dismiss':dismiss();break
