@@ -319,7 +319,14 @@ function drawer(){
   command('goto:settings','tune','Settings'),
   title('Conversation'),
   command('sheet:model','stars','Model & reasoning'),
+  command('sheet:history','search','Find in chat'),
   command('sheet:work','activity','Work log'),
+  command('sheet:attach','file','Files & photos'),
+  command('sheet:voice','mic','Keyboard dictation'),
+  title('Tools'),
+  command('sheet:skills','bolt','Skills'),
+  command('sheet:commands','terminal','Commands'),
+  command('sheet:plugins','plugins','Plugins'),
  ].join('')
 }
 function usageBody(data){
@@ -343,7 +350,87 @@ function usageBody(data){
  }
  return output.join('')||'<p>No usage records available.</p>'
 }
+// Read only what the current phone relay already lists. Picks become drafts.
+function draftShortcut(value,command){
+ if(!sharedRoute(id,thread)||base!=='chat')return
+ const existing=state.drafts[chatKey]||''
+ if(command&&(existing.trim()||file))return 'Finish the current draft before starting a command.'
+ const next=value+' '+existing
+ if(next.length>4000)return 'This draft is too long for the shortcut.'
+ state.drafts[chatKey]=next
+ save();dismiss()
+ const input=$('#input')
+ input.focus();input.setSelectionRange(value.length+1,value.length+1)
+}
+async function shortcuts(kind){
+ const names={skills:'Skills',commands:'Commands',plugins:'Plugins'}
+ const plugins=kind==='plugins'
+ const command=kind==='commands'
+ sheetFrame(names[kind],search('quickSearch','','Search '+names[kind].toLowerCase())+
+  '<p class="muted" id="quickHint" role="status">Checking available items…</p><div id="quickRows"></div>')
+ const target=$('#quickRows'),hint=$('#quickHint'),field=$('#quickSearch')
+ try{
+  const a=L.store.actions
+  const entries=plugins?await a.pluginsList(id):command?await a.slashCommands(id,true):await a.skills(id,true)
+  if(!target.isConnected)return
+  const draw=()=>{
+   const q=field.value.trim().toLowerCase()
+   target.replaceChildren()
+   for(const item of entries){
+    const name=String(item.name||'')
+    if(!name||!(name+' '+(item.description||'')).toLowerCase().includes(q))continue
+    const value=plugins?name:(command?'/':'$')+name.replace(/^[/\x24]/,'')
+    if(!plugins&&!/^[/\x24][a-z0-9._:-]+$/i.test(value))continue
+    const el=document.createElement(plugins?'div':'button')
+    el.className='choice'
+    el.innerHTML=row('<b>'+E(value)+'</b>',E(item.description||item.hint||''))+
+      (plugins?'<small>'+(item.enabled?'Enabled':'Disabled')+'</small>':ic('plus'))
+    if(!plugins)el.onclick=()=>{
+     const problem=draftShortcut(value,command)
+     if(problem)hint.textContent=problem
+    }
+    target.append(el)
+   }
+   hint.textContent=!entries.length?'No items returned by this connection.':!target.childElementCount?'No matches.':plugins?'Installed on the connected bot.':'Choose a shortcut to add it to your draft.'
+  }
+  field.oninput=draw
+  draw()
+ }catch{hint.textContent='The list could not be loaded. Reopen to retry.'}
+}
+function historySheet(){
+ const items=(L.chatOf(chatKeyOf())?.items||[]).filter(it=>it.kind==='assistant'||it.kind==='user')
+ sheetFrame('Find in chat',search('quickSearch','','Search this conversation')+'<div id="quickRows"></div>')
+ const field=$('#quickSearch'),target=$('#quickRows')
+ const draw=()=>{
+  const q=field.value.trim().toLowerCase()
+  target.replaceChildren()
+  for(let n=items.length-1;n>=0;n--){
+   const item=items[n],text=L.plain(item.text||'')
+   if(!text.toLowerCase().includes(q))continue
+   const el=document.createElement('button')
+   el.className='choice'
+   el.innerHTML=row(item.kind==='assistant'?'Retarded Hermes':'You',E(text.slice(0,140)))+'<time>'+E(L.clock(item.ts))+'</time>'
+   el.onclick=()=>{
+    dismiss()
+    const current=(L.chatOf(chatKeyOf())?.items||[]).filter(it=>it.kind==='assistant'||it.kind==='user')
+    const at=current.findIndex(x=>x===item||!!item.id&&x.id===item.id)
+    const bubble=document.querySelectorAll('.stream > .bubble,.stream > .message:has(.actions)')[at]
+    if(!bubble)return toast('This message is no longer loaded.')
+    bubble.scrollIntoView({block:'center'});checkFollow()
+   }
+   target.append(el)
+  }
+  if(!target.childElementCount)target.textContent=q?'No matches.':'No messages loaded.'
+ }
+ field.oninput=draw;draw()
+}
 function usageSheet(){
+ if(L.phonePage?.()){
+  const busy=!!(state.drafts[chatKey]?.trim()||file)
+  return sheetFrame('Usage',busy?'<p>Finish the current draft to prepare a usage request.</p>':
+   '<p>The phone relay supports a usage request in the conversation. Review the command before sending.</p>',
+   busy?btn('dismiss','Back to chat','primary'):btn('draftUsage','Draft /usage','primary'))
+ }
  sheetFrame('Usage','<section id="usageStatus" aria-live="polite">Checking usage…</section>')
  const target=$('#usageStatus')
  void L.store.actions.usage().then(data=>{
@@ -747,13 +834,15 @@ function sheetFrame(name,body,foot=''){
  $('#sheetTitle').focus({preventScroll:true})
 }
 function showSheet(){
- if(['model','attach','voice','drawer','usage','message'].includes(sheet)&&base!=='chat'&&!(base==='watch'&&sheet==='message'))return dismiss()
+ if(['model','attach','voice','drawer','usage','history','skills','commands','plugins','message'].includes(sheet)&&base!=='chat'&&!(base==='watch'&&sheet==='message'))return dismiss()
  const f=sheetFrame
  switch(sheet){
   case 'model':return void modelSheet()
   case 'drawer':
    return f('Menu',drawer())
   case 'usage':return usageSheet()
+  case 'skills':case 'commands':case 'plugins':return void shortcuts(sheet)
+  case 'history':return historySheet()
   case 'review':{
    const issue=liveIssues().find(item=>encodeURIComponent(item.key)===reviewKey)
    if(!issue)return f('Request','<p>This request is no longer pending.</p>')
@@ -763,7 +852,7 @@ function showSheet(){
   case 'voice':
   case 'defaultVoice':
    return f('Keyboard dictation','<p>Tap the microphone on your phone keyboard to dictate. Check the text before you send it. To hear a reply, tap the speaker below it.</p>',sheet==='voice'?btn('keyboard','Open keyboard','primary'):btn('dismiss','Done','primary'))
-  case 'attach':return f('Attach',choose('pick:photo','photo','Photo library')+choose('pick:camera','camera','Take a photo')+choose('pick:file','file','Browse files')+'')
+  case 'attach':if(L.remoteOnly?.())return f('Files & photos','<p>This connection does not accept attachments from the phone.</p>');return f('Attach',choose('pick:photo','photo','Photo library')+choose('pick:camera','camera','Take a photo')+choose('pick:file','file','Browse files')+'')
   case 'work':return f('Work log',workLog())
   case 'message':return f('Message actions',choose('sheet:work','activity','Open work log'))
   case 'alerts':return f('Alert types',rows(toggle('approvals','Approvals')+toggle('questions','Questions')+toggle('finished','Finished work')+toggle('errors','Errors'))+'<p>'+(state.alerts?'These are your preferred alerts.':'Push alerts are off. Your choices are saved.')+'</p>',btn('dismiss','Done','primary'))
@@ -800,6 +889,7 @@ function act(action,el){
   case 'goto':go(v,!!sheet);break
   case 'sheet':show(v);break
   case 'dismiss':dismiss();break
+  case 'draftUsage':draftShortcut('/usage',true);break
   case 'find':q='';state.search=!state.search;render();$('#search')?.focus();break
   case 'clear':homeFilter='All';q='';render();break
   case 'filter':homeFilter=v;render();break
@@ -914,7 +1004,7 @@ window.roseRender=()=>{
   else {stream.scrollTop=pos;checkFollow()}
   return
  }
- if(['search','pfName','pfDesc','pfTitle'].includes(active?.id))return
+ if(['quickSearch','search','pfName','pfDesc','pfTitle'].includes(active?.id))return
  render()
 }
 window.addEventListener('hashchange',render)
