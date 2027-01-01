@@ -1,0 +1,29 @@
+.nativePhone {
+  --accent:var(--rose);
+  --line:var(--rule);
+  --line-strong:color-mix(in srgb,var(--ink) 22%,transparent);
+  --raise:var(--card);
+  --active-row:var(--chip);
+  --r:12px;
+  --dim:var(--muted);
+  --fg:var(--ink);
+  --fg-muted:var(--muted);
+  --surface-2:var(--sheet);
+  font-size:15px;
+  overflow-wrap:anywhere;
+}
+.nativePhone .ph-choice {border:0;padding:0;min-width:0;margin:0 0 16px}
+.nativePhone .ph-choice>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(69px,1fr));gap:6px}
+.nativePhone .ph-choice label {display:grid;place-items:center;min-height:45px;position:relative;border-radius:var(--r);color:var(--muted);border:1px solid var(--line-strong);font-size:14px}
+.nativePhone .ph-choice label.on {background:var(--chip);border-color:var(--accent);color:var(--ink)}
+.nativePhone .ph-choice input {position:absolute;inset:0;width:100%;height:100%;opacity:0}
+.nativePhone .ph-choice label:focus-within {outline:2px solid var(--accent)}
+.nativePhone .ph-h {font-size:15px;font-weight:600;letter-spacing:normal;margin:15px 0 9px;padding:0}
+.nativePhone :is(.ph-note,.ph-kv,.ph-push,.ph-add) {font-size:14px;line-height:1.5;color:var(--muted);margin:9px 0 18px}
+.nativePhone .ph-kv {display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.nativePhone .ph-push .st-row {display:block;padding-block:8px}
+.nativePhone .ph-push :is(.st-pair,.st-v) {display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-start;margin-top:6px}
+.nativePhone .ph-push .st-btn {min-height:44px;background:var(--chip);padding-inline:12px;color:var(--ink)}
+.nativePhone .ph-push .st-upd-note {display:block}
+.nativePhone svg {width:20px;height:20px}
+

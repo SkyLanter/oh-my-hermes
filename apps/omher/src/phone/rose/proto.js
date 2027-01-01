@@ -98,7 +98,7 @@ function render(){
  dlg.classList.toggle('drawer',sheet==='drawer'&&base==='chat')
  const hold=dlg.open&&!!sheet&&prior===path&&dlg.dataset.sheet===sheet
  dlg.dataset.sheet=sheet
- if(dlg.open&&!hold)dlg.close()
+ if(dlg.open&&!hold){releaseNative?.();releaseNative=null;dlg.close()}
  if(true){
   const pos=prior===path?$('.scroll')?.scrollTop:scrolls[path]
   page.innerHTML=base==='home'?home():base==='fleet'?fleet():base==='needs'?inbox():base==='settings'?settings():base==='profile'?profilePage():chat()
@@ -713,8 +713,8 @@ function toggle(key,name,icon=''){
 function settings(){
  const h=L.hermes()
  return header('Settings')+'<div class="scroll">'+title('Appearance')+
- rows(entry('sheet:theme','moon','Theme',state.theme)+entry('sheet:medium','text','Text size',state.medium)+entry('sheet:language','globe','Language',state.language)+toggle('motion','Rose Tide motion','stars'))+
- title('Notifications')+rows(toggle('alerts','Push alerts','bell')+entry('sheet:alerts','tune','Alert types',['errors','approvals','questions','finished'].filter(k=>state[k]).length+' of 4'))+
+ rows(entry('sheet:theme','moon','Theme',state.theme)+entry('sheet:medium','text','Text size',state.medium)+toggle('motion','Rose Tide motion','stars'))+
+ title('Phone')+rows(entry('sheet:phoneSettings','tune','Phone preferences','Language, sound & alerts'))+
  title('Chat')+rows(entry('sheet:defaultVoice','mic','Dictation','Phone keyboard')+entry('sheet:connect','gateway','Connection',L.store.getState().conn==='open'?'Connected':'Offline'))+
  title('Profiles')+rows(L.bots().map(b=>entry('goto:profile/'+b.name,'computer',E(b.display_name),E(b.description||'').slice(0,32))).join(''))+
  '<p class="footnote">Profiles are saved on NUC 1 through OMH. SOUL.md is never changed here.</p></div>'
@@ -833,6 +833,21 @@ function sheetFrame(name,body,foot=''){
  if(!dlg.open)dlg.showModal()
  $('#sheetTitle').focus({preventScroll:true})
 }
+let releaseNative=null
+async function nativeSheet(label){
+ sheetFrame(label,'<div class="nativePhone" aria-live="polite">Opening…</div>')
+ const host=$('.nativePhone')
+ try{
+  const native=await L.loadNative()
+  if(!host.isConnected)return
+  const cap=value=>value[0].toUpperCase()+value.slice(1)
+  releaseNative=native.mountPreferences(host,(theme,text)=>{
+   if(theme)state.theme=cap(theme)
+   if(text)state.medium=cap(text)
+   syncSettings();save()
+  })
+ }catch{host.textContent='Phone preferences unavailable. Close and retry after reconnecting.'}
+}
 function showSheet(){
  if(['model','attach','voice','drawer','usage','history','skills','commands','plugins','message'].includes(sheet)&&base!=='chat'&&!(base==='watch'&&sheet==='message'))return dismiss()
  const f=sheetFrame
@@ -855,8 +870,7 @@ function showSheet(){
   case 'attach':if(L.remoteOnly?.())return f('Files & photos','<p>This connection does not accept attachments from the phone.</p>');return f('Attach',choose('pick:photo','photo','Photo library')+choose('pick:camera','camera','Take a photo')+choose('pick:file','file','Browse files')+'')
   case 'work':return f('Work log',workLog())
   case 'message':return f('Message actions',choose('sheet:work','activity','Open work log'))
-  case 'alerts':return f('Alert types',rows(toggle('approvals','Approvals')+toggle('questions','Questions')+toggle('finished','Finished work')+toggle('errors','Errors'))+'<p>'+(state.alerts?'These are your preferred alerts.':'Push alerts are off. Your choices are saved.')+'</p>',btn('dismiss','Done','primary'))
-  case 'language':return f('Language','<p>Choose a preference for the app. This preview stays in English.</p>'+['English','한국어','日本語','中文'].map(l=>choose('set:'+l,'',l,'',l===state.language)).join(''))
+  case 'phoneSettings':return void nativeSheet('Phone preferences')
   case 'theme':case 'medium':
    return f(sheet==='theme'?'Theme':'Text size',(sheet==='theme'?['System','Light','Dark']:['Small','Medium','Large']).map(v=>choose('set:'+v,'',v,'',v===state[sheet])).join(''))
   case 'connect':
@@ -904,7 +918,10 @@ function act(action,el){
   case 'fold':state.expanded={};save();render();break
   case 'toggle':
    state[v]=!state[v];save();syncSettings();el.setAttribute('aria-checked',state[v]);break
-  case 'set':state[sheet]=v;save();syncSettings();dismiss();break
+  case 'set':
+   if(sheet==='theme')L.store.actions.setTheme(v.toLowerCase())
+   if(sheet==='medium')L.store.actions.setLook({text:v.toLowerCase()})
+   state[sheet]=v;save();syncSettings();dismiss();break
   case 'keyboard':dismiss();$('#input')?.focus();break
   case 'reloadModel':if(sheet==='model')void modelSheet();break
   case 'copy':case 'listen':{
@@ -986,7 +1003,7 @@ document.addEventListener('change',e=>{
  if(id==='upload'&&files?.length&&e.target.dataset.profile){const f=files[0];const r=new FileReader();r.onload=()=>{profileDraft[window.__pf||id]={...(profileDraft[window.__pf||id]||{}),avatar:String(r.result)};toast('Picture selected. Save to apply.')};r.readAsDataURL(f);e.target.dataset.profile=''}
  else if(id==='upload'&&files?.length&&base==='chat'){file=files[0];fileName=files[0].name;dismiss()}
 })
-document.addEventListener('submit',e=>{e.preventDefault();if(base==='chat')send()})
+document.addEventListener('submit',e=>{e.preventDefault();if(base==='chat'&&e.target.matches('form.compose'))send()})
 dlg.addEventListener('cancel',e=>{e.preventDefault();dismiss()})
 let touchY
 dlg.addEventListener('touchstart',e=>{touchY=e.target.closest('.sheetHead')||e.target.classList.contains('sheet')?e.touches[0].clientY:null},{passive:true})
