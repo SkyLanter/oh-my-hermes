@@ -113,7 +113,7 @@ dialog[open]{display:flex;align-items:flex-end;justify-content:center}dialog::ba
 .select{min-height:44px;border-radius:11px;background:var(--card);border:1px solid var(--rule);padding:0 10px}.select option{background:var(--sheet)}
 .sheet .models .choice{padding:9px;min-height:51px;font-size:.92rem}.models .i{width:19px;height:19px}
 #notice{position:absolute;z-index:30;left:50%;bottom:calc(var(--bot) + 80px);transform:translateX(-50%);background:var(--ink);color:var(--base);font-weight:580;border-radius:14px;text-align:center;padding:10px 14px;font-size:14px;width:max-content;max-width:90%;pointer-events:none}
-@media(min-width:601px){#phone{width:390px;height:min(844px,var(--height,100dvh));border-radius:26px;box-shadow:0 0 0 1px #fff2}dialog[open]{align-items:center} .sheet{width:390px;max-height:min(810px,calc(100dvh - 26px));border-radius:25px;border:1px solid var(--rule);margin-top:auto;margin-bottom:max(0px,calc(50dvh - 422px))}}
+@media(min-width:601px) and (hover:hover) and (pointer:fine){#phone{width:390px;height:min(844px,var(--height,100dvh));border-radius:26px;box-shadow:0 0 0 1px #fff2}dialog[open]{align-items:center} .sheet{width:390px;max-height:min(810px,calc(100dvh - 26px));border-radius:25px;border:1px solid var(--rule);margin-top:auto;margin-bottom:max(0px,calc(50dvh - 422px))}}
 @media(max-width:365px){.header.chat{gap:3px}.chat strong{font-size:.96rem}.header .smallBadge{font-size:11px}.chips button{font-size:.84rem;padding:0 9px}.model{font-size:12px;padding:0 6px;gap:2px}.scroll{padding-inline:12px}.featured{padding:11px}.featured strong{font-size:1rem}}
 @media(max-height:510px){.header.chat{min-height:48px;padding-block:1px}.compose{margin-block:2px}nav{padding-block:0 var(--bot)}nav a{min-height:44px;font-size:11px;gap:0}.compose textarea{padding-top:4px}nav .i{height:18px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
@@ -194,7 +194,7 @@ body.paused .new,body.paused .tick{animation:none}
 @media(max-height:420px){.sheetHead{min-height:46px}.sheetFoot{padding-top:5px}.sheet{padding-bottom:calc(var(--bot) + 6px)}}
 html{background:var(--base)}
 body{background:transparent}
-@media(min-width:601px){html{background:#0e0a11}}
+@media(min-width:601px) and (hover:hover) and (pointer:fine){html{background:#0e0a11}}
 
 .featured p.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .featured,.machine,.panel{max-width:100%}
@@ -301,7 +301,7 @@ body{background:transparent}
 .drawer .heading {margin:22px 10px 4px;font-size:.8rem;color:var(--quiet)}
 .drawer .sheetFoot button {width:100%}
 @keyframes slideMenu {from {transform:translateX(-100%)} to {transform:none}}
-@media(min-width:601px) {
+@media(min-width:601px) and (hover:hover) and (pointer:fine) {
   .direct dialog.drawer[open] {justify-content:center;align-items:center}
   .drawer .sheet {max-height:min(844px,100dvh);border-radius:22px}
 }
@@ -385,3 +385,56 @@ body{background:transparent}
 :root:not(.light) .direct .drawer .sheet {background:color-mix(in srgb,var(--sheet) 92%,transparent)}
 :root:not(.light) .direct .message {text-shadow:0 1px 3px #07081754}
 :root:not(.light) .direct #notice {background:var(--surface)}
+
+/* iPhone browser and standalone. #page owns the top inset once. The drawer
+   is a top-layer dialog, so its own sheet handles the inset separately. */
+:root {
+  --safe-left:env(safe-area-inset-left,0px);
+  --safe-right:env(safe-area-inset-right,0px);
+}
+body, dialog {
+  position:fixed;
+  inset:var(--offset,0px) 0 auto;
+  height:var(--height,100dvh);
+}
+#phone {--chrome:var(--surface,var(--base))}
+#page {padding-inline:var(--safe-left) var(--safe-right)}
+#page::before {
+  content:"";
+  position:absolute;
+  inset:0 0 auto;
+  height:var(--top);
+  background:var(--chrome);
+  pointer-events:none;
+}
+#page > .header, .drawer .sheetHead {
+  position:relative;
+  background:var(--chrome);
+  filter:none;
+  backdrop-filter:none;
+  -webkit-backdrop-filter:none;
+  mask-image:none;
+  -webkit-mask-image:none;
+  text-shadow:none;
+}
+#page > .header::before {
+  content:"";
+  position:absolute;
+  inset:0 calc(-1 * var(--safe-right)) 0 calc(-1 * var(--safe-left));
+  background:var(--chrome);
+  z-index:-1;
+}
+#phone nav {padding-inline:calc(4px + var(--safe-left)) calc(4px + var(--safe-right))}
+dialog {padding-inline:var(--safe-left) var(--safe-right)}
+.drawer .sheet {max-width:100%}
+.drawer .sheetHead::before {
+  content:"";
+  position:absolute;
+  inset:calc(-1 * var(--top)) -12px 0;
+  background:var(--chrome);
+  z-index:-1;
+}
+.drawer .sheetHead, #page > .header {isolation:isolate}
+/* Keep a paused drawer fully on-screen and shield text from the transcript. */
+.still .drawer .sheet, .paused .drawer .sheet {animation:none}
+:root:not(.light) .direct .drawer .sheet {background:var(--chrome)}
