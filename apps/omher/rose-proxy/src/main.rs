@@ -13,6 +13,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod video;
+
 struct Cfg {
     listen: String,
     upstream: String,
@@ -138,6 +140,13 @@ fn handle(mut c: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
 
     if !upgrade && pure.starts_with("/rose/") {
         return rose_route(&mut c, &method, &path, &h, rest, &cfg);
+    }
+    if !upgrade && matches!(method.as_str(), "GET" | "HEAD")
+        && pure.starts_with("/assets/night-loop-") && pure.ends_with(".mp4")
+    {
+        // An If-Range validator we cannot match calls for the complete file.
+        let range = h.get("range").filter(|_| !h.contains_key("if-range"));
+        return video::serve(&mut c, &cfg.dist, &pure, method == "HEAD", range.map(String::as_str));
     }
     if !upgrade && method == "GET" && pure.starts_with("/assets/") {
         let rel = pure.trim_start_matches('/');
