@@ -36,12 +36,14 @@ function viewport(){
  const v=window.visualViewport
  if(!v||v.scale!==1)return
  document.documentElement.style.setProperty('--height',v.height+'px')
- if(innerWidth<601){document.body.style.height=v.height+'px';document.body.style.transform='translateY('+v.offsetTop+'px)';dlg.style.height=v.height+'px';dlg.style.top=v.offsetTop+'px'}
- else {document.body.style.cssText='';dlg.style.cssText=''}
+ // A translated ancestor also composites the title. Position the page and
+ // the top-layer dialog separately and keep their offset on whole pixels.
+ document.documentElement.style.setProperty('--offset',Math.round(v.offsetTop)+'px')
  if(following&&$('.stream'))toEnd()
 }
 window.visualViewport?.addEventListener('resize',viewport)
 window.visualViewport?.addEventListener('scroll',viewport)
+window.addEventListener('pageshow',viewport)
 document.addEventListener('visibilitychange',syncSettings)
 // Hash routes work from both a local file and a static server.
 function go(s,replace=false){
