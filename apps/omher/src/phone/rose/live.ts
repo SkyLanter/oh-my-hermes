@@ -1,5 +1,6 @@
 // Live data for the Rose Tide phone page. Reads the omher store (bridge over the phone relay) and the fleet feed
 // served by the Rust phone helper. Nothing here invents data.
+import { phonePage, remoteOnly } from "../../app/remote";
 import { getStore, selectAsks, selectSidebarBots } from "../../state/store";
 import type { ChatItem, Step } from "../../state/store";
 import { threadKey } from "../../threads/types";
@@ -243,6 +244,8 @@ export function startLive(): void {
     machineOf,
     fleet: () => fleet,
     chatOf,
+    phonePage,
+    remoteOnly,
     asks: () => selectAsks(store.getState()),
     ensureOpen,
     async sharedThread() {

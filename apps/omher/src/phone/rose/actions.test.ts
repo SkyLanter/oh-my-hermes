@@ -121,7 +121,7 @@ it("stays in Chats on a missing pin, a lookup error or interaction during startu
 });
 
 it("hides account fields and expired percentages from the usage drawer", () => {
-  const snippet = source.slice(source.indexOf("function usageBody"), source.indexOf("function usageSheet"));
+  const snippet = source.slice(source.indexOf("function usageBody"), source.indexOf("function draftShortcut"));
   const data = {
     providers: [{ id: "codex", account: "private", windows: [
       { label: "Weekly", used_percent: 72, resets_at: 10 }, { label: "5 hours", used_percent: 30 },
@@ -177,4 +177,15 @@ it("uses only the requested thread and reports an unconfirmed native change",asy
   expect(actions.threadSetModel).toHaveBeenCalledWith("default","pin",{reasoning:"high"});
   expect(actions.setModel).not.toHaveBeenCalled();
   expect(status).toContain("did not confirm");
+});
+
+it("prepares shortcuts locally, keeps draft text and never overwrites it with a command",()=>{
+  const script=source.slice(source.indexOf("function draftShortcut("),source.indexOf("async function shortcuts("));
+  const state={drafts:{chat:"keep this text"}};
+  const insert=runInNewContext(script+"\ndraftShortcut", {id:"default",thread:"pin",sharedRoute:()=>true,
+   state,chatKey:"chat",base:"chat",file:null,save:vi.fn(),dismiss:vi.fn(),$:()=>({focus:vi.fn(),setSelectionRange:vi.fn()})});
+  expect(insert("/usage",true)).toContain("Finish");
+  expect(state.drafts.chat).toBe("keep this text");
+  insert("$plan",false);
+  expect(state.drafts.chat).toBe("$plan keep this text");
 });
