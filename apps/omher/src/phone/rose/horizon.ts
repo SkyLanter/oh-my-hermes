@@ -41,111 +41,52 @@ float mist(vec2 q){
 float filament(float x,float width){
   return exp(-abs(x)/width);
 }
-uniform sampler2D plate;
-vec3 skyAt(vec2 uv){
-  // Five-tap Catmull-Rom. Combine the two central weights in a hardware
-  // linear sample. Drop and renormalize the tiny corner weights, then bound
-  // overshoot around high-contrast stars and the edge of the shadow.
-  vec2 p=vec2(442.,820.)+uv*vec2(116.,-116.)-.5;
-  vec2 f=fract(p), i=floor(p)+.5;
-  vec2 left=-.5*f*(1.-f)*(1.-f), right=-.5*(1.-f)*f*f;
-  vec2 c=1.-left-right;
-  vec2 inner=f*(.5+f*(2.-1.5*f));
-  vec2 texel=1./vec2(899.,1750.);
-  vec2 mid=(i+inner/c)*texel;
-  vec2 lo=(i-1.)*texel, hi=(i+2.)*texel;
-  vec3 base=texture(plate,mid).rgb;
-  vec3 sides=texture(plate,vec2(lo.x,mid.y)).rgb*left.x*c.y
-            +texture(plate,vec2(hi.x,mid.y)).rgb*right.x*c.y
-            +texture(plate,vec2(mid.x,lo.y)).rgb*left.y*c.x
-            +texture(plate,vec2(mid.x,hi.y)).rgb*right.y*c.x;
-  vec3 sharp=(base*c.x*c.y+sides)/(1.-(1.-c.x)*(1.-c.y));
-  return clamp(base+clamp(sharp-base,-.045,.045),0.,1.);
-}
-// Two counter-rotating cloud bands follow the foreground gas into the horizon.
-vec3 weather(vec2 p,vec3 sky,float phase){
-  float radius=length(p);
-  vec2 path=spin(.41+.066*sin(phase+p.y*.7))*p;
-  path.x+=.62*sin(path.y*.83-phase);
-  path.y+=.32*cos(.86*path.x+phase);
-  vec2 cycle=vec2(cos(phase),sin(phase));
-  float broad=mist(path*vec2(.45,.85)+cycle*.48);
-  float fingers=mist(path*vec2(.75,2.1)+broad*2.5+cycle.yx*.72);
-  float fine=mist(path*vec2(1.6,5.0)+fingers*2.75+cycle*.93);
-  float density=smoothstep(.29,.85,.52*broad+.33*fingers+.15*fine);
-  float ridge=filament(fingers+.22*(fine-.5)-.58,.044);
-  float brightness=(.037+.14*density)*density+ridge*.13*density+.085*max(0.,fine-.58);
-  float pulse=.76+.23*sin(1.3*path.y-2.*phase+3.*broad);
-  float veil=smoothstep(1.62,2.9,radius);
-  // Streaks are short-lived knots along the plasma currents.
-  vec2 advected=p+.21*cycle+.085*vec2(sin(phase*2.+p.y),cos(phase*2.+p.x));
-  vec2 cell=floor(advected*4.);
-  float seed=hash(cell);
-  vec2 d=fract(advected*4.)-.16-.68*vec2(hash(cell+15.),hash(cell-3.));
-  float dust=exp(-length(d)*17.)*smoothstep(.68,.99,seed);
-  float flutter=.59+.41*cos(phase*2.+seed*24.);
-  return sky+veil*(brightness*pulse+flutter*dust*.66)*vec3(.97,.95,1.);
-}
-
-// A periodic velocity field carries the highlights around the photon ring.
-// The far stars scintillate independently; the original sky stays fixed.
-vec3 night(vec2 p,float t) {
-  const float tau=6.28318530718;
-  float phase=tau*fract(t/8.);
-  float r=length(p);
-  vec3 sky=vec3(0.);
-  if(r>1.92){
-    vec3 base=skyAt(p);
-    float energy=dot(base,vec3(.2126,.7152,.0722));
-    float glint=sin(phase*2.+19.*p.x+7.*p.y)*sin(phase*3.-5.*p.y);
-    sky=mix(base,weather(p,base+base*(1.-base)*glint*.68*smoothstep(.045,.28,energy),phase),activity);
-    if(r>=2.65) return sky;
-  }
-  float a=atan(p.y,p.x+.00001);
-  float belt=smoothstep(.91,1.17,r)*(1.-smoothstep(1.92,2.38,r));
-  // No mist or twist outside the ring. Keep the silhouette fixed.
-  vec2 v=p;
-  float highlights=0.;
-  if(belt>0.){
-    float omega=phase+.22*sin(phase+r*2.);
-    vec2 flow=spin(log(r)*2.12-omega)*p;
-    float gas=mist(flow*3.21);
-    float thread=mist(flow*7.3+gas*1.47);
-    float twist=.125*sin(phase-r+.87)+.11*sin(2.*a-2.*phase+r*3.8)+.057*(gas-.5);
-    v=spin(twist*belt*activity)*p*(1.+activity*belt*(thread-.5)*.052);
-    highlights=(gas-.5)*1.61+(thread-.5)*.77+.24*sin(4.*a-3.*phase);
-    if(!simple) highlights+=.10*(noise2(flow*105.+thread*5.)-.5);
-  }
-  vec3 color=skyAt(v);
-  float lum=dot(color,vec3(.2126,.7152,.0722));
-  vec2 edge=spin(-.43)*p;
-  vec2 orbit=vec2(edge.x,(edge.y+.33)/.52);
-  float arc=filament(length(orbit)-1.08,.22)*(1.-smoothstep(-.15,.05,edge.y));
-  float beam=sin(4.*atan(orbit.y,orbit.x+.00001)-3.*phase);
-  float caustic=filament(r-2.22,.074)*(.5+.5*sin(3.*a-phase));
-  float hot=exp(-length((p-vec2(.91,-.14))*vec2(3.,4.)));
-  float small=exp(-length((p-vec2(-.41,-.4))*vec2(8.,10.)));
-  float shine=.17*hot*sin(phase*2.)+.26*small*sin(3.*phase-.6);
-  float moving=lum*(1.-lum)*(highlights*belt+.78*arc*beam+.69*caustic);
-  // A sparse stream of point lights orbiting in the inclined disk.
-  float dust=0.;
-  if(r>.91 && r<2.18){
-    vec2 st=spin(-phase)*p;
-    vec2 cell=floor(st*9.);
-    vec2 d=fract(st*9.)-.16-.68*vec2(hash(cell+17.),hash(cell-21.));
-    dust=.47*exp(-length(d)*12.)*smoothstep(.57,1.,hash(cell))*belt;
-  }
-  vec3 coreLight=clamp(color+activity*(moving+shine+dust),0.,1.);
-  return mix(coreLight,sky,smoothstep(1.92,2.65,r));
-}
+// Independently composited atmosphere. A fully transparent pixel always
+// exposes the native CSS artwork below, even at a reduced effects resolution.
 void main(){
   if(clockTime < -1.5){ frag=vec4(hash(floor(gl_FragCoord.xy)-512.)); return; }
-  float aspect=(size.x/size.y)/(899./1750.);
-  vec2 uv=.5+(gl_FragCoord.xy/size-.5)*vec2(min(1.,aspect),-min(1.,1./aspect));
-  vec2 scene=(uv*vec2(899.,1750.)-vec2(442.,820.))/vec2(116.,-116.);
-  // Match the fallback's transform origin on the shadow.
-  scene/=1.72;
-  frag=vec4(clockTime<0. || activity==0. ? skyAt(scene) : night(scene,clockTime),1.);
+  if(clockTime < 0. || activity<=0.){ frag=vec4(0.); return; }
+  float ratio=(size.x/size.y)/(853./1844.);
+  vec2 uv=.5+(gl_FragCoord.xy/size-.5)*vec2(min(1.,ratio),-min(1.,1./ratio));
+  vec2 p=(uv*vec2(853.,1844.)-vec2(418.,864.))/vec2(211.,-211.);
+  float r=length(p);
+  float phase=6.28318530718*fract(clockTime/8.);
+  float a=atan(p.y,p.x+.00001);
+  float belt=smoothstep(.90,1.07,r)*(1.-smoothstep(1.29,1.94,r));
+  float signal=0.;
+  // A sparse layer of sub-pixel glints follows the same eight-second orbit.
+  // Scale the footprint to a single physical pixel at the current resolution.
+  if(!simple && r>1.08){
+    vec2 st=p*21.;
+    float seed=hash(floor(st));
+    vec2 d=fract(st)-.14-.72*vec2(hash(floor(st)+1.),hash(floor(st)-2.));
+    float pixels=length(d)*max(size.y/1844.,size.x/853.)*211./21.;
+    float wink=.55+.45*sin(phase*2.+seed*31.);
+    signal+=.27*exp(-pixels*pixels*1.4)*smoothstep(.965,1.,seed)*wink;
+  }
+  if(belt>.001){
+    vec2 flow=spin(2.12*log(r)-phase-.22*sin(phase+2.*r))*p;
+    float gas=mist(flow*3.21);
+    float thread=mist(flow*7.3+gas*1.47);
+    float wisp=filament(thread+.16*gas-.60,.018);
+    signal+=belt*(.13*(gas-.53)+.11*(thread-.5)+.08*wisp+.02*sin(4.*a-3.*phase));
+  }
+  float arc=filament(r-2.22,.042);
+  signal+=arc*(.012+.04*sin(3.*a-phase));
+  vec2 flow=spin(-phase)*p;
+  vec2 cell=floor(flow*16.);
+  vec2 d=fract(flow*16.)-.19-.62*vec2(hash(cell+3.),hash(cell+14.));
+  float sparkle=.55*exp(-length(d)*16.)*smoothstep(.75,.98,hash(cell));
+  signal+=sparkle*belt;
+  signal+=.16*exp(-length((p-vec2(.93,-.15))*vec2(3.,4.)))*sin(phase*2.);
+  signal+=.18*exp(-length((p-vec2(-.38,-.38))*vec2(8.,10.)))*sin(phase*3.-.6);
+  if(r>1.5){
+    vec2 dust=p*vec2(1.3,2.4)+vec2(sin(phase),cos(phase))*.7;
+    signal+=.078*(mist(dust)-.39)*smoothstep(1.5,2.7,r);
+  }
+  signal*=activity;
+  float alpha=clamp(abs(signal)*(signal<0.?1.3:1.),0.,.7);
+  frag=vec4(vec3(signal>0.?alpha:0.),alpha);
 }`;
 
 export function attachHorizon(host: HTMLElement, source?: string) {
@@ -153,17 +94,19 @@ export function attachHorizon(host: HTMLElement, source?: string) {
   const plate = new Image();
   plate.decoding = "async";
   plate.fetchPriority = "high";
+  const fallback = () => host.classList.add("sky-fallback");
+  plate.onerror = fallback;
   plate.onload = () => {
-    if (plate.naturalWidth !== 899 || plate.naturalHeight !== 1750) return;
+    if (plate.naturalWidth !== 853 || plate.naturalHeight !== 1844) return fallback();
     // Give the chat and the CSS sky a paint before WebGL shader compilation.
     requestAnimationFrame(() => window.setTimeout(() => {
-      if (host.isConnected) startHorizon(host, plate);
+      if (host.isConnected) startHorizon(host);
     }, 0));
   };
   plate.src = source;
 }
 
-function startHorizon(host: HTMLElement, plate: HTMLImageElement) {
+function startHorizon(host: HTMLElement) {
   const canvas = document.createElement("canvas");
   canvas.className = "horizon";
   canvas.style.visibility="hidden";
@@ -194,13 +137,7 @@ function startHorizon(host: HTMLElement, plate: HTMLImageElement) {
   const time=gl.getUniformLocation(program,"clockTime");
   const simple=gl.getUniformLocation(program,"simple");
   const activity=gl.getUniformLocation(program,"activity");
-  const texture=gl.createTexture();
-  if(!texture){ canvas.remove(); return; }
-  gl.bindTexture(gl.TEXTURE_2D,texture);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,plate);
+  // The plate stays on the CSS layer. Never upload a second copy to WebGL.
   // A single-channel periodic texture (1 MiB). If the device cannot allocate
   // it, retain the already visible CSS sky just as for unavailable WebGL.
   const lattice=gl.createTexture();

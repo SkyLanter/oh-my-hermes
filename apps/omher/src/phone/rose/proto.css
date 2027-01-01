@@ -473,18 +473,22 @@ dialog {padding-inline:var(--safe-left) var(--safe-right)}
 }
 :root:not(.light) #phone.direct .message {text-shadow:0 1px 4px #000,0 0 10px #0009}
 
-/* When using a private plate, leave its black level and original colors intact. */
-/* Black while decoding. Keep the approved still under the transparent
-   canvas for slow GPUs, failed context creation and context loss.
-   Match horizon.ts: cover, then zoom 1.72 about (442,820) on 899x1750. */
+/* The full-frame plate already includes the selected 1.72x framing.
+   Adaptive resolution affects only the transparent lighting above it. */
 :root:not(.light) #phone.direct.reference-sky #sky {
+  inset:0 0 auto;
+  height:calc(100% + var(--covered,0px));
+  filter:none;
+  background:url('./assets/night-sky.png') center / cover no-repeat;
+}
+/* Only request the earlier artwork if the main image failed to load. */
+:root:not(.light) #phone.direct.reference-sky.sky-fallback #sky {
   inset:calc(50% + var(--covered,0px) / 2) auto auto 50%;
   width:max(100%,calc((var(--height,100dvh) + var(--covered,0px)) * 899 / 1750));
   height:auto;aspect-ratio:899 / 1750;
   transform:translate(-50%,-50%) scale(1.72);
   transform-origin:49.16574% 46.85714%;
-  filter:none;
-  background:url('./assets/night-sky.png') center / cover no-repeat;
+  background-image:url('./assets/sky-fallback.png');
 }
 :root:not(.light) #phone.direct.reference-sky #sky::before,
 :root:not(.light) #phone.direct.reference-sky #sky::after {content:none}
@@ -503,7 +507,7 @@ dialog {padding-inline:var(--safe-left) var(--safe-right)}
   --rule:#ffffff20;color:var(--ink);color-scheme:dark;
   background:linear-gradient(90deg,#09090afe 0%,#09090adb 37%,#09090a20 82%,#09090ac7),
     linear-gradient(180deg,#09090a40 0,#09090a20 56px,#09090a 119px),
-    url('./assets/night-sky.png') right 15px top -124px/192px auto no-repeat,#09090a;
+    url('./assets/sky-fallback.png') right 15px top -124px/192px auto no-repeat,#09090a;
   border:1px solid #fff3;border-bottom:0;
   border-radius:29px 29px 0 0;
   box-shadow:0 -20px 60px #0006,inset 0 1px 0 #ffffff0b;
