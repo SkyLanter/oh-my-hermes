@@ -170,6 +170,13 @@ export function attachHorizon(host: HTMLElement, source?: string) {
   const size=gl.getUniformLocation(program,"size");
   const time=gl.getUniformLocation(program,"clockTime");
   let timer=0, frame=0, elapsed=0, last=0;
+  let slowFrames=0, light=false, drawing=false, still=false;
+  const dialog=host.querySelector("dialog");
+  // An open sheet or keyboard covers most of the sky. Leave its last frame
+  // composited, with no GPU work until the conversation is visible again.
+  function covered(){
+    return dialog?.open || document.activeElement?.id==="input";
+  }
   function update(){
     clearTimeout(timer);
     cancelAnimationFrame(frame);
@@ -177,26 +184,45 @@ export function attachHorizon(host: HTMLElement, source?: string) {
       last=0;
       return;
     }
-    const width=Math.min(640,Math.round(canvas.clientWidth*Math.min(devicePixelRatio,2)));
-    const height=host.classList.contains("full-sky") ? Math.round(width*canvas.clientHeight/canvas.clientWidth) : Math.round(width*.68);
-    if(canvas.width!==width || canvas.height!==height){
+    const now=performance.now();
+    const moving=!reduce.matches && !document.body.classList.contains("paused");
+    const hold=covered();
+    if(last && moving && !hold){
+      const delta=now-last;
+      elapsed+=Math.min(120,delta)*.001;
+      // Downgrade once on sustained frame pressure, not on an isolated hiccup.
+      slowFrames=delta>95 ? slowFrames+1 : 0;
+      if(slowFrames>=5) light=true;
+    }
+    last=moving && !hold ? now : 0;
+    const aspect=canvas.clientHeight/canvas.clientWidth;
+    if(!aspect) return;
+    const pixels=!moving ? 900000 : light ? 248000 : 465000;
+    const width=Math.max(1,Math.floor(Math.min(canvas.clientWidth*Math.min(devicePixelRatio,2),Math.sqrt(pixels/aspect))));
+    const height=Math.max(1,Math.round(width*aspect));
+    const resize=canvas.width!==width || canvas.height!==height;
+    if(drawing && !resize && ((still && !moving) || (hold && moving && !still))) return;
+    if(resize){
       canvas.width=width;
       canvas.height=height;
       gl!.viewport(0,0,width,height);
     }
-    const now=performance.now();
-    const moving=!reduce.matches && !document.body.classList.contains("paused");
-    if(last && moving) elapsed+=Math.min(100,now-last)*.001;
-    last=now;
+    drawing=true;
+    still=!moving;
     gl!.useProgram(program);
     gl!.uniform2f(size,width,height);
     gl!.uniform1f(time,moving ? elapsed%8 : -1);
     gl!.drawArrays(gl!.TRIANGLES,0,3);
-    if(moving) timer=window.setTimeout(()=>{ frame=requestAnimationFrame(update); },38);
+    if(moving && !hold) timer=window.setTimeout(()=>{ frame=requestAnimationFrame(update); },light?68:48);
   }
   const watch=new MutationObserver(update);
   for(const el of [host,document.documentElement,document.body]) watch.observe(el,{attributes:true,attributeFilter:["class"]});
-  new ResizeObserver(update).observe(host);
+  if(dialog) watch.observe(dialog,{attributes:true,attributeFilter:["open"]});
+  new ResizeObserver(update).observe(canvas);
+  host.addEventListener("focusin",update);
+  host.addEventListener("focusout",update);
+  window.addEventListener("pageshow",update);
+  window.addEventListener("pagehide",()=>{clearTimeout(timer);cancelAnimationFrame(frame);last=0;});
   document.addEventListener("visibilitychange",update);
   reduce.addEventListener("change",update);
   canvas.addEventListener("webglcontextlost",()=>{clearTimeout(timer);cancelAnimationFrame(frame);canvas.remove();host.classList.remove("reference-sky","full-sky")});
