@@ -1,3 +1,4 @@
+import nightSky from "./rose/assets/night-sky.png?url";
 import { attachHorizon } from "./rose/horizon";
 // Rose Tide phone redesign (Astra v1). The phone page draws Astra's prototype shell 1:1 and fills it with live omher
 // data from the same store the old phone page used. No sample data: every name, message, job and count comes from the
@@ -45,5 +46,4 @@ void getStore().actions.init();
 startLive();
 await loadScript(artUrl);
 await loadScript(protoUrl);
-const localSky = import.meta.glob<string>("./rose/assets/local-sky.jpg", { eager:true, query:"?url", import:"default" });
-attachHorizon(document.getElementById("phone")!,localSky["./rose/assets/local-sky.jpg"]);
+attachHorizon(document.getElementById("phone")!,nightSky);
