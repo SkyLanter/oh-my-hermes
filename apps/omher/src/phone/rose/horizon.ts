@@ -45,8 +45,55 @@ float flecks(vec2 p,float scale,float seed){
   float flux=smoothstep(.85,.998,n)*(.72+.28*sin(1.7*clockTime+n*500.+tile.y));
   return flux*(exp(-a*185.)+.18*exp(-a*53.));
 }
+uniform sampler2D plate;
+uniform bool usePlate;
+
+// Coordinates of the original 591 x 1280 frame. Only the sky band is visible.
+vec3 skyAt(vec2 uv){
+  vec2 pixel=vec2(295.5,582.5)+uv*vec2(74.,-74.);
+  if(pixel.x<0. || pixel.x>590. || pixel.y<416. || pixel.y>748.) return vec3(0.);
+  // Outside the lens, continue the starfield before the right-hand overlay.
+  if(pixel.y>592. && pixel.x>515.)pixel.x=591.-pixel.x;
+  return texture(plate,pixel/vec2(591.,1280.)).rgb;
+}
+vec3 photograph(vec2 p,float t){
+  float r=length(p);
+  vec2 unit=p/max(.001,r);
+  float angle=atan(p.y,p.x+.00001);
+  // Gas circulates at different speeds. The silhouette and diagonal remain anchored.
+  float orbit=t*.48;
+  float velocity=orbit/pow(max(1.,r),1.5);
+  vec2 gas=spin(-velocity+log(max(.7,r))*1.17)*p;
+  float phase=sin(orbit*.9);
+  float turbulence=mist(gas*4.8+vec2(t*.055,1.7));
+  float mass=mist(gas*2.57+vec2(2.1,-t*.1));
+  float pulse=mist(spin(-t*.23)*p*12.1+mass*2.2);
+  float belt=smoothstep(.95,1.13,r)*(1.-smoothstep(1.82,2.28,r));
+  float curl=(.119*phase+.036*sin(t*.84+3.*r))*belt;
+  vec2 coords=spin(curl)*p+unit*(turbulence-.51)*.074*belt;
+  float onset=smoothstep(0.,.83,t);
+  vec3 image=skyAt(mix(p,coords,onset));
+  // Integrate light around the tilted orbit. A front arc eclipses the far side.
+  vec2 q=spin(-.42)*p;
+  float depth=(q.y+.32)/.57;
+  float radius=length(vec2(q.x,depth));
+  float theta=atan(depth,q.x+.00001);
+  float stream=filament(radius-1.06,.14)*(1.-smoothstep(-.09,.1,q.y));
+  float wave=mist(spin(-t*.65)*vec2(cos(theta),sin(theta))*4.+radius*5.);
+  float brightness=dot(image,vec3(.2126,.7152,.0722));
+  float bright=brightness*(1.-brightness);
+  float drift=1.22*(turbulence-.50)+.72*(pulse-.5)+.81*(mass-.51);
+  float motion=belt*drift+.95*(wave-.5)*stream;
+  float inside=1.-smoothstep(.90,1.04,r);
+  float mirror=filament(r-2.19,.05)*sin(4.*angle-1.31*t);
+  float sparks=flecks(gas,6.2,11.)*belt+flecks(spin(t*.076)*p,8.6,7.)*inside;
+  float hot=exp(-length((p-vec2(.94,-.11))*vec2(3.,4.)));
+  float glow=.06*hot*sin(t*2.18)+.025*mirror;
+  return clamp(image+onset*(bright*motion+.31*sparks+glow),0.,1.);
+}
 void main(){
   vec2 p=(gl_FragCoord.xy-.5*size)*7.8/size.x;
+  if(usePlate){frag=vec4(photograph(p*(591.0/(7.8*74.0)),clockTime),1.);return;}
   float r=length(p);
   float t=clockTime;
   float fade=(1.-smoothstep(2.35,3.84,abs(p.x)))*(1.-smoothstep(1.78,2.62,abs(p.y)));
@@ -104,7 +151,7 @@ void main(){
   frag=vec4(vec3(value*.96*fade),alpha);
 }`;
 
-export function attachHorizon(host: HTMLElement) {
+export function attachHorizon(host: HTMLElement, source?: string) {
   const canvas = document.createElement("canvas");
   canvas.className = "horizon";
   canvas.setAttribute("aria-hidden", "true");
@@ -128,6 +175,26 @@ export function attachHorizon(host: HTMLElement) {
     gl.deleteProgram(program);
     canvas.remove();
     return;
+  }
+  const texture=gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,texture);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([0,0,0,255]));
+  if (source) {
+    const plate=new Image();
+    plate.onload=()=>{
+      if(plate.naturalWidth!==591 || plate.naturalHeight!==1280 || !canvas.isConnected)return;
+      gl.useProgram(program);
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,plate);
+      gl.uniform1i(gl.getUniformLocation(program,"usePlate"),1);
+      host.classList.add("reference-sky");
+      elapsed=last=0;
+      update();
+    };
+    plate.src=source;
   }
   const size=gl.getUniformLocation(program,"size");
   const time=gl.getUniformLocation(program,"clockTime");
@@ -161,6 +228,6 @@ export function attachHorizon(host: HTMLElement) {
   new ResizeObserver(update).observe(host);
   document.addEventListener("visibilitychange",update);
   reduce.addEventListener("change",update);
-  canvas.addEventListener("webglcontextlost",()=>{clearTimeout(timer);cancelAnimationFrame(frame);canvas.remove()});
+  canvas.addEventListener("webglcontextlost",()=>{clearTimeout(timer);cancelAnimationFrame(frame);canvas.remove();host.classList.remove("reference-sky")});
   update();
 }

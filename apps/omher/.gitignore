@@ -6,3 +6,5 @@ test-results/
 playwright-report/
 *.tsbuildinfo
 e2e/__shots__/
+
+/src/phone/rose/assets/local-sky.jpg
