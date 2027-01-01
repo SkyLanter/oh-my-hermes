@@ -16,46 +16,92 @@ float noise2(vec2 p) {
   f=f*f*(3.-2.*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
 }
-float bands(float R, float az) {
-  float a=az+3.7*R-clockTime*1.08/pow(max(1.,R),1.5);
-  vec2 ring=vec2(cos(a),sin(a));
-  float v=noise2(ring*2.3+R*5.1);
-  float w=noise2(ring*4.2+R*21.+v*.52);
-  float f=noise2(ring*8.6+R*52.+w*.71);
-  return .14+.92*pow(.52*v+.3*w+.18*f,2.)+.4*f;
+// A moving cloud torus, a foreground current and a second, faint lensed image.
+mat2 spin(float angle){
+  float c=cos(angle),s=sin(angle);
+  return mat2(c,s,-s,c);
+}
+float mist(vec2 q){
+  float v=0.;
+  mat2 rot=mat2(1.64,1.26,-1.26,1.64);
+  float gain=.51;
+  for(int i=0;i<6;i++){
+    v+=gain*noise2(q);
+    q=rot*q+vec2(1.33,5.79);
+    gain*=.51;
+  }
+  return v;
+}
+float filament(float x,float width){
+  return exp(-abs(x)/width);
+}
+float flecks(vec2 p,float scale,float seed){
+  vec2 q=p*scale+vec2(seed);
+  vec2 tile=floor(q);
+  float n=hash(tile);
+  vec2 ofs=.16+.68*vec2(hash(tile+11.),hash(tile-43.));
+  vec2 v=(fract(q)-ofs)/scale;
+  float a=length(v);
+  float flux=smoothstep(.85,.998,n)*(.72+.28*sin(1.7*clockTime+n*500.+tile.y));
+  return flux*(exp(-a*185.)+.18*exp(-a*53.));
 }
 void main(){
-  vec2 p=(gl_FragCoord.xy-.5*size)*7.0/size.x;
-  p=mat2(.985,-.173,.173,.985)*p;
-  float x=p.x, y=p.y, r=length(p);
-  float edge=max(.006,7./size.x);
-  float u=atan(y,x+.00001);
-  float side=x/max(r,.001);
-  float phase=clockTime*.34;
-  float inc=.154+.009*sin(phase);
-  // Direct image, bent toward the observer on the near side.
-  float z=(y+.23/(.7+x*x))/inc;
-  float R=length(vec2(x,z));
-  float lit=1.-.48*clamp(x/max(R,.01),-1.,1.);
-  float h=R-1.22;
-  float disk=smoothstep(-.09,.24,h)*exp(-max(0.,h)*.89)*bands(R,atan(z,x+.00001))*lit;
-  disk*=smoothstep(.88,1.13,r)+.94*(1.-smoothstep(-.42,-.26,y))*(1.-smoothstep(.88,1.13,r));
-  float spread=abs(y+.18/(.6+x*x));
-  float glow=exp(-spread*3.6-abs(x)*.55)*(.16+.09*sin(phase));
-  float up=smoothstep(-.07,.2,y);
-  float arc=(r-1.018)/(mix(.43,1.,up)*(.30+.70*abs(sin(u))));
-  float ra=1.26+2.9*max(0.,arc);
-  float swirl=bands(ra,u+1.4);
-  float bend=smoothstep(-.018,.045,arc)*exp(-max(0.,arc)*4.35)*swirl;
-  bend*=mix(.43,1.,up)*(1.-side*.53);
-  float ring=exp(-abs(r-1.)/(edge*1.1))*.48+exp(-abs(r-1.)*25.)*.16;
-  float ember=(bend*1.85+ring)*(.9+.1*cos(u*3.+phase));
-  float sky=(glow+.11*exp(-abs(r-1.08)*3.2))*smoothstep(.96,1.05,r);
-  float intensity=1.-exp(-(disk*1.95+ember+sky));
-  float vignette=(1.-smoothstep(2.4,3.45,abs(x)))*(1.-smoothstep(1.63,2.23,abs(y)));
-  float shadow=1.-smoothstep(.98,1.1,r);
-  float alpha=max(shadow,min(1.,intensity*3.1))*vignette;
-  frag=vec4(vec3(intensity*vignette*.88),alpha);
+  vec2 p=(gl_FragCoord.xy-.5*size)*7.8/size.x;
+  float r=length(p);
+  float t=clockTime;
+  float fade=(1.-smoothstep(2.35,3.84,abs(p.x)))*(1.-smoothstep(1.78,2.62,abs(p.y)));
+  if(fade<.001){frag=vec4(0.);return;}
+  vec2 q=spin(-.39)*p;
+  float x=q.x,y=q.y;
+  vec2 dir=q/max(r,.0001);
+  // Differential angular speed shears the inner clouds past the slower outer filaments.
+  float shear=.82*sin(.24*t)*pow(1.33/max(r,.89),1.35);
+  vec2 flow=spin(.96*log(max(.74,r))-.26*t-shear)*q;
+  vec2 slow=spin(-.085*t)*q;
+  float a=mist(flow*2.21+vec2(t*.047,4.7));
+  float b=mist(slow*3.27+vec2(10.,t*.085)+1.56*a);
+  vec2 ripple=flow*vec2(6.,7.)+vec2(3.8*a,-3.6*b);
+  float detail=mist(ripple);
+  float grain=mist(ripple*3.9+2.3*b);
+  float ridges=abs((a-.50)*.82+(b-.50)*.91+(detail-.5)*.55+.16*(grain-.5));
+  float w=r-1.+.28*(a-.47)+.18*(b-.51)+.12*(detail-.5);
+  float mask=smoothstep(.97,1.014,r);
+  float body=filament(w-.35,.37);
+  float billows=pow(clamp(.15+.61*b+.63*detail-.24*a,0.,1.),3.);
+  float threads=filament(ridges,.036)*(.35+grain);
+  float cloud=body*(.096+.9*billows+.32*threads)*(.69+.36*dir.y);
+  float rim=filament(w-.095,.077)*(.13+.62*detail+.16*grain);
+  float wisps=filament(w-.56,.14)*(.08+.4*threads)*(.2+.82*b);
+  float halo=filament(r-1.011,.022)*(.11+.34*grain);
+  float caustic=filament(r-2.31+.12*(detail-.5),.041)*smoothstep(.49,.78,b);
+  caustic+=filament(r-2.42+.18*(a-.5),.016)*smoothstep(.47,.72,detail)*.33;
+  float lensed=filament(w-1.03,.145)*(.09+.37*threads)*(.45+dir.x*.22);
+  float light=mask*(cloud+rim+wisps+halo+lensed+.47*caustic);
+  // The bright near-side ribbon crosses the lower edge of the shadow.
+  float center=y+.846-.083*x*x;
+  vec2 current=vec2(x*.92-t*.41,center*6.);
+  float vapor=mist(current+1.4*a);
+  float d=center+.15*(vapor-.53)+.10*(detail-.45);
+  float strands=mist(vec2(1.72*x-.84*t,36.*d)+vapor);
+  float crest=filament(d,.092)*(.42+1.1*strands);
+  float diffuse=filament(center,.31)*(.11+.7*vapor*vapor);
+  float offset=(x-.92-.12*sin(t*.85))/.53;
+  float hot=exp(-offset*offset);
+  float stream=(crest+diffuse)*(.34+.42*a+1.88*hot);
+  stream*=1.-smoothstep(1.11,2.53,abs(x));
+  light+=stream;
+  vec2 knot=vec2(x-.79-.10*sin(t*.85),y+.69+.038*sin(t*.93));
+  light+=.9*exp(-length(knot*vec2(2.,4.)));
+  vec2 pearl=vec2(x+.50+.13*cos(.47*t),y+.27+.075*sin(.47*t));
+  light+=.7*exp(-length(pearl*vec2(4.,7.)))+.79*exp(-length(pearl)*21.);
+  light+=.14*filament(pearl.y,.025)*exp(-abs(pearl.x)*4.);
+  vec2 sky=spin(.031*t+.33/(r+.23))*p;
+  float stars=flecks(sky,6.1,8.)+.74*flecks(sky,12.,52.)+.35*flecks(sky,21.,-12.);
+  light+=stars*(.31+1.16*mask)*(.38+body);
+  light+=.16*billows*filament(r-1.81,.69);
+  float value=1.-exp(-light*1.22);
+  float alpha=fade*max(1.-smoothstep(1.24,2.17,r),min(1.,light*2.4));
+  frag=vec4(vec3(value*.96*fade),alpha);
 }`;
 
 export function attachHorizon(host: HTMLElement) {
@@ -93,7 +139,7 @@ export function attachHorizon(host: HTMLElement) {
       last=0;
       return;
     }
-    const width=Math.min(720,Math.round(canvas.clientWidth*Math.min(devicePixelRatio,2)));
+    const width=Math.min(640,Math.round(canvas.clientWidth*Math.min(devicePixelRatio,2)));
     const height=Math.round(width*.68);
     if(canvas.width!==width || canvas.height!==height){
       canvas.width=width;

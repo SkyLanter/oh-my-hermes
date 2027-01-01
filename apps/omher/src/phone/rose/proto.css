@@ -458,6 +458,6 @@ dialog {padding-inline:var(--safe-left) var(--safe-right)}
 :root:not(.light) #phone.direct .horizon {
   display:block;position:absolute;pointer-events:none;z-index:-1;
   width:min(100%,130dvh);height:auto;aspect-ratio:100/68;inset:50% auto auto 50%;
-  transform:translate(-50%,-50%);opacity:.85;
+  transform:translate(-50%,-50%);opacity:.94;
 }
 :root:not(.light) #phone.direct .message {text-shadow:0 1px 4px #000,0 0 10px #0009}
