@@ -244,6 +244,7 @@ export function startLive(): void {
     machineOf,
     fleet: () => fleet,
     chatOf,
+    loadNative: () => import('./native'),
     phonePage,
     remoteOnly,
     asks: () => selectAsks(store.getState()),
