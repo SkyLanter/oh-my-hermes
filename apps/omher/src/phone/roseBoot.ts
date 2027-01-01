@@ -31,7 +31,7 @@ function loadScript(src: string): Promise<void> {
 
 document.documentElement.dataset.narrow = "true";
 document.body.innerHTML =
-  '<div id="phone"><div id="sky" aria-hidden="true"></div><main id="page"></main><nav aria-label="Main tabs"></nav>' +
+  '<div id="phone" class="direct reference-sky"><div id="sky" aria-hidden="true"></div><main id="page"></main><nav aria-label="Main tabs" hidden></nav>' +
   '<div id="notice" role="status" hidden></div><dialog aria-labelledby="sheetTitle"></dialog><input id="upload" type="file" hidden></div>';
 window.__ROSE_WING__ = wingUrl;
 
