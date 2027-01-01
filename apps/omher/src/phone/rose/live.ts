@@ -4,6 +4,7 @@ import { getStore, selectAsks, selectSidebarBots } from "../../state/store";
 import type { ChatItem, Step } from "../../state/store";
 import { threadKey } from "../../threads/types";
 import { chipsFor } from "../../chat/parts/Attach";
+import { sharedIndex } from "./sharedIndex";
 
 type AnyRec = Record<string, unknown>;
 
@@ -248,14 +249,8 @@ export function startLive(): void {
       const bot = "default";
       await store.actions.loadThreads(bot);
       const rows = store.getState().threads[bot] ?? [];
-      const response = await fetch("/rose/shared-thread", {
-        method: "POST", credentials: "same-origin", cache: "no-store",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(rows.map(row => row.thread)),
-      });
-      if (!response.ok) return null;
-      const index = await response.json();
-      const matched = Number.isInteger(index) ? rows[index] ?? null : null;
+      const index = await sharedIndex(rows.map(row => row.thread));
+      const matched = index === null ? null : rows[index] ?? null;
       if (matched) store.actions.phonePin(matched.thread);
       return matched;
     },
