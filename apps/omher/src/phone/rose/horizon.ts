@@ -1,5 +1,5 @@
-// An analytic, inclined accretion disk with two lensed images above and below
-// the shadow. Draw only the center of the screen. No device data or textures.
+import { HorizonPacing, horizonSize } from "./horizonPacing";
+
 const vertex = '#version 300 es\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);}';
 const fragment = `#version 300 es
 precision highp float;
@@ -11,10 +11,13 @@ float hash(vec2 p) {
   q+=dot(q,q.yzx+33.33);
   return fract((q.x+q.y)*q.z);
 }
+// Cache the same hash lattice once. Hardware bilinear interpolation replaces
+// four hash evaluations per octave in every moving cloud and filament.
+uniform highp sampler2D lattice;
 float noise2(vec2 p) {
   vec2 i=floor(p), f=fract(p);
   f=f*f*(3.-2.*f);
-  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+  return textureLod(lattice,(i+f+512.5)/1024.,0.).r;
 }
 // A moving cloud torus, a foreground current and a second, faint lensed image.
 mat2 spin(float angle){
@@ -37,7 +40,13 @@ float filament(float x,float width){
 }
 uniform sampler2D plate;
 vec3 skyAt(vec2 uv){
-  return texture(plate,(vec2(442.,820.)+uv*vec2(116.,-116.))/vec2(899.,1750.)).rgb;
+  vec2 at=(vec2(442.,820.)+uv*vec2(116.,-116.))/vec2(899.,1750.);
+  vec3 c=texture(plate,at).rgb;
+  // Restore local contrast lost to interpolation. Bound the correction at
+  // bright stars and the black silhouette to avoid prominent halos.
+  vec3 avg=.25*(textureOffset(plate,at,ivec2(1,0)).rgb+textureOffset(plate,at,ivec2(-1,0)).rgb
+               +textureOffset(plate,at,ivec2(0,1)).rgb+textureOffset(plate,at,ivec2(0,-1)).rgb);
+  return clamp(c+.4*clamp(c-avg,-.16,.16),0.,1.);
 }
 // Two counter-rotating cloud bands follow the foreground gas into the horizon.
 vec3 weather(vec2 p,vec3 sky,float phase){
@@ -109,6 +118,7 @@ vec3 night(vec2 p,float t) {
   return mix(coreLight,sky,smoothstep(1.92,2.65,r));
 }
 void main(){
+  if(clockTime < -1.5){ frag=vec4(hash(floor(gl_FragCoord.xy)-512.)); return; }
   float aspect=(size.x/size.y)/(899./1750.);
   vec2 uv=.5+(gl_FragCoord.xy/size-.5)*vec2(min(1.,aspect),-min(1.,1./aspect));
   vec2 scene=(uv*vec2(899.,1750.)-vec2(442.,820.))/vec2(116.,-116.);
@@ -144,13 +154,41 @@ export function attachHorizon(host: HTMLElement, source?: string) {
     canvas.remove();
     return;
   }
-  let ready=false;
+  const size=gl.getUniformLocation(program,"size");
+  const time=gl.getUniformLocation(program,"clockTime");
   const texture=gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D,texture);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([0,0,0,255]));
+  // A single-channel periodic texture (1 MiB). If the device cannot allocate
+  // it, retain the already visible CSS sky just as for unavailable WebGL.
+  const lattice=gl.createTexture();
+  const target=gl.createFramebuffer();
+  if(!lattice || !target){ canvas.remove(); return; }
+  gl.useProgram(program);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D,lattice);
+  gl.texStorage2D(gl.TEXTURE_2D,1,gl.R8,1024,1024);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,target);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,lattice,0);
+  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE){
+    gl.deleteFramebuffer(target);
+    gl.deleteTexture(lattice);
+    gl.deleteProgram(program);
+    canvas.remove();
+    return;
+  }
+  gl.viewport(0,0,1024,1024);
+  gl.uniform1f(time,-2);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  gl.deleteFramebuffer(target);
+  gl.uniform1i(gl.getUniformLocation(program,"lattice"),1);
+  gl.activeTexture(gl.TEXTURE0);
+  let ready=false;
   if (source) {
     const plate=new Image();
     plate.onload=()=>{
@@ -162,44 +200,45 @@ export function attachHorizon(host: HTMLElement, source?: string) {
       ready=true;
 
       host.classList.toggle("full-sky",panoramic);
-      elapsed=last=0;
       update();
     };
     plate.src=source;
   }
-  const size=gl.getUniformLocation(program,"size");
-  const time=gl.getUniformLocation(program,"clockTime");
-  let timer=0, frame=0, elapsed=0, last=0;
-  let slowFrames=0, light=false, drawing=false, still=false;
+  const pacing=new HorizonPacing();
+  let frame=0, drawing=false, still=false, away=false;
   const dialog=host.querySelector("dialog");
   // An open sheet or keyboard covers most of the sky. Leave its last frame
   // composited, with no GPU work until the conversation is visible again.
   function covered(){
     return dialog?.open || document.activeElement?.id==="input";
   }
-  function update(){
-    clearTimeout(timer);
+  function stop(){
     cancelAnimationFrame(frame);
-    if (!ready || document.hidden || !canvas.clientWidth || !host.classList.contains("direct") || gl!.isContextLost()) {
-      last=0;
+    frame=0;
+    pacing.pause();
+  }
+  function update(){
+    if(!ready || away || document.hidden || !host.classList.contains("direct") || gl!.isContextLost()){
+      stop();
       return;
     }
-    const now=performance.now();
+    if(!frame) frame=requestAnimationFrame(draw);
+  }
+  function draw(now:number){
+    frame=0;
+    const w=canvas.clientWidth, h=canvas.clientHeight;
+    if(!w || !h || away || document.hidden || !host.classList.contains("direct") || gl!.isContextLost()){
+      stop();
+      return;
+    }
     const moving=!reduce.matches && !document.body.classList.contains("paused");
     const hold=covered();
-    if(last && moving && !hold){
-      const delta=now-last;
-      elapsed+=Math.min(120,delta)*.001;
-      // Downgrade once on sustained frame pressure, not on an isolated hiccup.
-      slowFrames=delta>95 ? slowFrames+1 : 0;
-      if(slowFrames>=5) light=true;
-    }
-    last=moving && !hold ? now : 0;
-    const aspect=canvas.clientHeight/canvas.clientWidth;
-    if(!aspect) return;
-    const pixels=!moving ? 900000 : light ? 248000 : 465000;
-    const width=Math.max(1,Math.floor(Math.min(canvas.clientWidth*Math.min(devicePixelRatio,2),Math.sqrt(pixels/aspect))));
-    const height=Math.max(1,Math.round(width*aspect));
+    if(!moving || hold) pacing.pause();
+    else frame=requestAnimationFrame(draw);
+    const elapsed=moving ? pacing.tick(now) : -1;
+    if(hold) pacing.pause();
+    if(elapsed===null) return;
+    const [width,height]=horizonSize(w,h,devicePixelRatio,moving ? pacing.edge : 1080);
     const resize=canvas.width!==width || canvas.height!==height;
     if(drawing && !resize && ((still && !moving) || (hold && moving && !still))) return;
     if(resize){
@@ -211,10 +250,9 @@ export function attachHorizon(host: HTMLElement, source?: string) {
     still=!moving;
     gl!.useProgram(program);
     gl!.uniform2f(size,width,height);
-    gl!.uniform1f(time,moving ? elapsed%8 : -1);
+    gl!.uniform1f(time,elapsed);
     gl!.drawArrays(gl!.TRIANGLES,0,3);
     if(canvas.style.visibility && !gl!.isContextLost()) canvas.style.visibility="";
-    if(moving && !hold) timer=window.setTimeout(()=>{ frame=requestAnimationFrame(update); },light?68:48);
   }
   const watch=new MutationObserver(update);
   for(const el of [host,document.documentElement,document.body]) watch.observe(el,{attributes:true,attributeFilter:["class"]});
@@ -222,10 +260,10 @@ export function attachHorizon(host: HTMLElement, source?: string) {
   new ResizeObserver(update).observe(canvas);
   host.addEventListener("focusin",update);
   host.addEventListener("focusout",update);
-  window.addEventListener("pageshow",update);
-  window.addEventListener("pagehide",()=>{clearTimeout(timer);cancelAnimationFrame(frame);last=0;});
+  window.addEventListener("pageshow",()=>{away=false;update()});
+  window.addEventListener("pagehide",()=>{away=true;stop()});
   document.addEventListener("visibilitychange",update);
   reduce.addEventListener("change",update);
-  canvas.addEventListener("webglcontextlost",()=>{clearTimeout(timer);cancelAnimationFrame(frame);canvas.remove();host.classList.remove("full-sky")});
+  canvas.addEventListener("webglcontextlost",()=>{ready=false;stop();canvas.remove();host.classList.remove("full-sky")});
   update();
 }
