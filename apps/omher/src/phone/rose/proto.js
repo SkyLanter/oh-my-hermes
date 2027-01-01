@@ -31,7 +31,7 @@ function syncSettings(){
  document.documentElement.style.setProperty('--size',({Medium:16,Large:18,Small:15}[state.medium]||16)+'px')
  document.body.classList.toggle('paused',document.hidden||!state.motion)
 }
-let layoutWidth=0,restHeight=0,keyboard=false
+let layoutWidth=0,restHeight=0,keyboard=false,settleViewport
 function viewport(){
  const v=window.visualViewport
  if(!v||v.scale!==1)return
@@ -45,7 +45,11 @@ function viewport(){
   restHeight=editing?Math.max(v.height,document.documentElement.clientHeight):v.height
  }
  const covered=restHeight-v.height
- keyboard=covered>1&&(editing||keyboard&&covered>60)
+ keyboard=covered>1&&(editing||keyboard)
+ // Blur can precede the last resize frames. Let them finish before
+ // accepting a small residual change from Safari's own toolbar.
+ clearTimeout(settleViewport)
+ if(keyboard&&!editing&&covered<96)settleViewport=setTimeout(()=>{keyboard=false;viewport()},300)
  if(!keyboard)restHeight=v.height
  phone.style.setProperty('--covered',Math.max(0,restHeight-v.height)+'px')
  phone.toggleAttribute('data-keyboard',keyboard)
