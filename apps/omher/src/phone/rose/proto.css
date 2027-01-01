@@ -406,6 +406,15 @@ body, dialog {
   inset:var(--offset,0px) 0 auto;
   height:var(--height,100dvh);
 }
+/* WebKit can clip a fixed body to a stale layout viewport. Size the root
+   and its child together. Leave the keyboard and browser tabs on their
+   own visual viewport, including any pan offset. */
+html[data-full-window],
+html[data-full-window] :is(body,#phone,dialog) {
+  height:var(--height,100dvh);
+  height:max(100lvh,var(--height,100dvh));
+}
+html[data-full-window] body {position:absolute}
 #phone {--chrome:var(--surface,var(--base))}
 /* The software keyboard already covers the home indicator. */
 #phone[data-keyboard] {--bot:0px}
