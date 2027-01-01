@@ -26,4 +26,10 @@
 .nativePhone .ph-push .st-btn {min-height:44px;background:var(--chip);padding-inline:12px;color:var(--ink)}
 .nativePhone .ph-push .st-upd-note {display:block}
 .nativePhone svg {width:20px;height:20px}
+.nativePhone .card {width:100%;max-width:none;background:transparent;border:none;padding:8px 0}
+.nativePhone .card .card-title {font-size:1rem}
+.nativePhone .card :is(.card-btn,input,textarea) {min-height:44px;font-size:1rem}
+.nativePhone .card .card-acts {display:flex;gap:8px;flex-wrap:wrap}
+.nativePhone .ph-ask .ph-sheet-b {background:var(--base);padding:14px 16px calc(16px + var(--bot));max-height:calc(var(--height,100dvh) - var(--top));overflow:auto;width:min(100%,460px)}
+.nativePhone .ph-ask .ph-sheet-b header {display:flex;justify-content:space-between;align-items:center}
 

@@ -683,8 +683,9 @@ function liveIssues(){
  for(const a of L.asks()){
   const it=a.item
   const bot=a.bot.split('#')[0]
-  const kind=it.kind==='approval'?'Approval':it.kind==='secure'?'Question':'Question'
-  out.push({key:a.bot+'|'+it.id,kind,color:it.kind==='approval'?'amber':'violet',from:L.name(bot),time:L.clock(it.ts),name:it.title||it.question||'Question',body:it.command||it.question||'',action:'Review',act:'ask:'+encodeURIComponent(a.bot+'|'+it.id),bot:a.bot,item:it})
+  const kind=it.kind==='approval'?'Approval':it.kind==='secure'?'Secure request':'Question'
+  const key=JSON.stringify([a.bot,it.id,it.request_id])
+  out.push({key,kind,color:it.kind==='approval'?'amber':'violet',from:L.name(bot),time:L.clock(it.ts),name:it.title||it.question||'Question',body:it.command||it.question||'',action:'Review',act:'ask:'+encodeURIComponent(key),bot:a.bot,item:it})
  }
  for(const [bot,c] of Object.entries(st.chats)){
   const items=c.items||[]
@@ -699,13 +700,13 @@ function liveIssues(){
  }
  return out
 }
-function issues(){return liveIssues().filter(i=>!state.resolved.includes(i.key))}
+function issues(){return liveIssues().filter(i=>i.item||!state.resolved.includes(i.key))}
 let showHistory=false,reviewKey=''
 function inbox(){
  const all=liveIssues()
- const list=showHistory?all.filter(i=>state.resolved.includes(i.key)):issues()
+ const list=showHistory?all.filter(i=>!i.item&&state.resolved.includes(i.key)):issues()
  return header('Needs you',btn('history',ic(showHistory?'inbox':'history')+(showHistory?'Open':'History'),'rose'))+'<div class="scroll">'+
- (list.length?list.map(i=>rows('<div class="cardBody"><div class="row"><span class="smallBadge '+i.color+'">'+dot(i.color)+i.kind+'</span><small class="grow">'+E(i.from)+'</small><time>'+E(i.time)+'</time></div><h3>'+E(i.name)+'</h3><p>'+E(i.body)+'</p><div class="actionsRow">'+(showHistory?btn('restore:'+i.key,'Reopen','outline'):btn(i.act,i.action,'outline')+btn('resolve:'+i.key,'Dismiss','actionBtn'))+'</div></div>')).join(''):'<div class="empty">'+ic('check')+'<h2>'+(showHistory?'No history yet':'All caught up')+'</h2>'+(showHistory?'Dismissed items appear here.':'New questions, approvals and failures will appear here.')+'</div>')+'</div>'
+ (list.length?list.map(i=>rows('<div class="cardBody"><div class="row"><span class="smallBadge '+i.color+'">'+dot(i.color)+i.kind+'</span><small class="grow">'+E(i.from)+'</small><time>'+E(i.time)+'</time></div><h3>'+E(i.name)+'</h3><p>'+E(i.body)+'</p><div class="actionsRow">'+(showHistory?btn('restore:'+i.key,'Reopen','outline'):btn(i.act,i.action,'outline')+(i.item?'':btn('resolve:'+i.key,'Dismiss','actionBtn')))+'</div></div>')).join(''):'<div class="empty">'+ic('check')+'<h2>'+(showHistory?'No history yet':'All caught up')+'</h2>'+(showHistory?'Dismissed items appear here.':'New questions, approvals and failures will appear here.')+'</div>')+'</div>'
 }
 function toggle(key,name,icon=''){
  return btn('toggle:'+key,(icon?ic(icon):'')+row(name)+'<span class="switch"></span>','item').replace('<button','<button role="switch" aria-checked="'+!!state[key]+'"')
@@ -834,19 +835,23 @@ function sheetFrame(name,body,foot=''){
  $('#sheetTitle').focus({preventScroll:true})
 }
 let releaseNative=null
-async function nativeSheet(label){
+async function nativeSheet(label,issue){
  sheetFrame(label,'<div class="nativePhone" aria-live="polite">Opening…</div>')
  const host=$('.nativePhone')
  try{
   const native=await L.loadNative()
   if(!host.isConnected)return
+  if(issue){
+   releaseNative=native.mountRequest(host,issue.bot,issue.item.id,issue.item.request_id)
+   return
+  }
   const cap=value=>value[0].toUpperCase()+value.slice(1)
   releaseNative=native.mountPreferences(host,(theme,text)=>{
    if(theme)state.theme=cap(theme)
    if(text)state.medium=cap(text)
    syncSettings();save()
   })
- }catch{host.textContent='Phone preferences unavailable. Close and retry after reconnecting.'}
+ }catch{host.textContent='This panel is unavailable. Close and retry after reconnecting.'}
 }
 function showSheet(){
  if(['model','attach','voice','drawer','usage','history','skills','commands','plugins','message'].includes(sheet)&&base!=='chat'&&!(base==='watch'&&sheet==='message'))return dismiss()
@@ -859,10 +864,9 @@ function showSheet(){
   case 'skills':case 'commands':case 'plugins':return void shortcuts(sheet)
   case 'history':return historySheet()
   case 'review':{
-   const issue=liveIssues().find(item=>encodeURIComponent(item.key)===reviewKey)
+   const issue=liveIssues().find(item=>item.item&&encodeURIComponent(item.key)===reviewKey)
    if(!issue)return f('Request','<p>This request is no longer pending.</p>')
-   const details='<h3>'+E(issue.name)+'</h3><p>'+E(issue.body)+'</p><p class="muted">Respond in the original session on Desktop.</p>'
-   return f(E(issue.kind),details,btn('dismiss','Done','primary'))
+   return void nativeSheet(E(issue.kind),issue)
   }
   case 'voice':
   case 'defaultVoice':
