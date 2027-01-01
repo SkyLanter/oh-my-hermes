@@ -1,5 +1,4 @@
-// An analytic, inclined accretion disk with two lensed images above and below
-// the shadow. Draw only the center of the screen. No device data or textures.
+// Full-screen orbital flow in the phone client. The source is a bundled sky texture.
 const vertex = '#version 300 es\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);}';
 const fragment = `#version 300 es
 precision highp float;
@@ -39,29 +38,46 @@ uniform sampler2D plate;
 vec3 skyAt(vec2 uv){
   return texture(plate,(vec2(442.,820.)+uv*vec2(116.,-116.))/vec2(899.,1750.)).rgb;
 }
-// Two counter-rotating cloud bands follow the foreground gas into the horizon.
+// Look down a widening funnel. Log radius is depth along the funnel wall.
+// Its distant wall, inner streams and near wisps travel at different speeds.
 vec3 weather(vec2 p,vec3 sky,float phase){
-  float radius=length(p);
-  vec2 path=spin(.41+.066*sin(phase+p.y*.7))*p;
-  path.x+=.62*sin(path.y*.83-phase);
-  path.y+=.32*cos(.86*path.x+phase);
-  vec2 cycle=vec2(cos(phase),sin(phase));
-  float broad=mist(path*vec2(.45,.85)+cycle*.48);
-  float fingers=mist(path*vec2(.75,2.1)+broad*2.5+cycle.yx*.72);
-  float fine=mist(path*vec2(1.6,5.0)+fingers*2.75+cycle*.93);
-  float density=smoothstep(.29,.85,.52*broad+.33*fingers+.15*fine);
-  float ridge=filament(fingers+.22*(fine-.5)-.58,.044);
-  float brightness=(.037+.14*density)*density+ridge*.13*density+.085*max(0.,fine-.58);
-  float pulse=.76+.23*sin(1.3*path.y-2.*phase+3.*broad);
-  float veil=smoothstep(1.62,2.9,radius);
-  // Streaks are short-lived knots along the plasma currents.
-  vec2 advected=p+.21*cycle+.085*vec2(sin(phase*2.+p.y),cos(phase*2.+p.x));
-  vec2 cell=floor(advected*4.);
+  float r=length(p);
+  float z=log(max(1.,r));
+  float lens=smoothstep(1.42,3.1,r);
+  vec2 offset=.15*vec2(cos(phase+z),sin(phase+z*2.))*lens;
+  vec2 ray=normalize(p+offset);
+  vec2 moving=spin(z*2.04-phase)*ray;
+  vec2 slow=spin(z*1.26-phase)*ray;
+  float a=atan(ray.y,ray.x);
+  vec2 drift=vec2(cos(phase),sin(phase));
+  float contour=mist(1.81*slow+vec2(.94,-.42)*z+.14*drift);
+  float farLayer=mist(3.52*moving+2.7*contour+z*.87);
+  float logArm=2.*a+4.85*z-phase+1.94*(contour-.5)+1.62*(farLayer-.5);
+  float funnel=.5+.5*cos(logArm);
+  // Eroded banks, back-lit on the inside, opaque in the foreground.
+  vec2 wall=spin(.6*(farLayer-.5))*moving;
+  float erosion=mist(wall*6.6+vec2(2.7*contour,2.1*z));
+  float swirl=.56*funnel+.2*contour+.24*erosion;
+  float dark=smoothstep(.36,.8,swirl);
+  float lip=filament(swirl-.695,.063)*(.5+erosion);
+  float back=.24*dark*(.4+farLayer)+.18*lip;
+  vec2 nearRay=spin(2.97*z-2.*phase+.19*(erosion-.5))*ray;
+  float vapor=mist(5.2*nearRay+vec2(2.2*z,-1.46*z)+1.24*farLayer);
+  float fine=mist(13.7*nearRay+3.*vapor+2.2*z);
+  float vein=.53*vapor+.21*fine+.26*swirl;
+  float clouds=smoothstep(.49,.72,vein);
+  float silver=filament(vein-.604,.022)*(.14+.78*erosion);
+  float depth=mix(.84,.36,clouds);
+  float light=back*depth+.15*clouds*(.3+fine)+.18*silver;
+  // Keep some distant stars anchored. Small orbiting flecks pass in front.
+  vec2 adv=spin(phase-z*.68)*p;
+  vec2 cell=floor(adv*3.);
   float seed=hash(cell);
-  vec2 d=fract(advected*4.)-.16-.68*vec2(hash(cell+15.),hash(cell-3.));
-  float dust=exp(-length(d)*17.)*smoothstep(.68,.99,seed);
-  float flutter=.59+.41*cos(phase*2.+seed*24.);
-  return sky+veil*(brightness*pulse+flutter*dust*.66)*vec3(.97,.95,1.);
+  vec2 d=fract(adv*3.)-.16-.68*vec2(hash(cell+15.),hash(cell-3.));
+  float dust=exp(-length(d)*19.)*smoothstep(.65,1.,seed);
+  float flutter=.54+.46*cos(phase*2.+seed*24.);
+  float veil=smoothstep(1.48,2.76,r);
+  return sky*(1.-.38*clouds*veil)+veil*(light+dust*flutter*.83)*vec3(.97,.95,1.);
 }
 
 // A periodic velocity field carries the highlights around the photon ring.
@@ -74,11 +90,11 @@ vec3 night(vec2 p,float t) {
   float energy=dot(base,vec3(.2126,.7152,.0722));
   float glint=sin(phase*2.+19.*p.x+7.*p.y)*sin(phase*3.-5.*p.y);
   vec3 sky=base+base*(1.-base)*glint*.68*smoothstep(.045,.28,energy);
-  if(r>1.65) sky=weather(p,sky,phase);
+  if(r>1.48) sky=weather(p,sky,phase);
   if(r>2.66) return sky;
   float a=atan(p.y,p.x+.00001);
   float belt=smoothstep(.91,1.17,r)*(1.-smoothstep(1.92,2.38,r));
-  float omega=phase+.22*sin(phase+r*2.);
+  float omega=2.*phase+.27*sin(phase+r*2.);
   vec2 flow=spin(log(max(.75,r))*2.12-omega)*p;
   float gas=mist(flow*3.21);
   float thread=mist(flow*7.3+gas*1.47);
@@ -106,7 +122,7 @@ vec3 night(vec2 p,float t) {
     dust=.47*exp(-length(d)*12.)*smoothstep(.57,1.,hash(cell))*belt;
   }
   vec3 coreLight=clamp(color+moving+shine+dust,0.,1.);
-  return mix(coreLight,sky,smoothstep(1.92,2.65,r));
+  return mix(coreLight,sky,smoothstep(1.66,2.61,r));
 }
 void main(){
   float aspect=(size.x/size.y)/(899./1750.);
