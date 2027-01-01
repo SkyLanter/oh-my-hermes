@@ -293,6 +293,7 @@ function composer(){
  return '<form class="compose">'+clip+
   btn('sheet:attach',ic('plus'),'','Attach')+
   '<textarea rows="1" maxlength="4000" id="input" autocomplete="off" aria-label="Message '+E(L.name(id))+'" placeholder="Message Hermes">'+E(draftText)+'</textarea>'+
+  btn('sheet:model','','providerButton','Provider, model and reasoning')+
   btn('sheet:voice',ic('mic'),'','Dictate a message')+
   btn('send',ic('send'),'send','Send message')+'</form>'
 }
@@ -766,12 +767,16 @@ async function modelSheet(){
   if(!chat?.loaded||chat.openError||store.getState().conn!=='open'||!L.writable(bot))return retry('Open a connected conversation to choose its model.')
   const selected=choices.findIndex(item=>item.model===model&&item.provider===provider)
   const option=(index,label,current)=>'<option value="'+index+'"'+(current?' selected':'')+'>'+E(label)+'</option>'
-  const modelList=choices.map((item,index)=>option(index,item.model+' · '+(item.name||item.provider),selected===index)).join('')
+  const providers=[...new Map(choices.map(item=>[item.provider,item.name||item.provider]))]
+  const currentProvider=providers.findIndex(([slug])=>slug===provider)
+  const providerList=providers.map(([,label],index)=>option(index,label,currentProvider===index)).join('')
+  const modelsFor=slug=>choices.map((item,index)=>item.provider===slug?option(index,item.model,selected===index):'').join('')
   const levelList=levels.map((level,index)=>option(index,level,reasoning===level)).join('')
   const block=(label,id,options,enabled)=>'<label class="choice" style="display:grid;grid-template-columns:1fr;gap:8px">'+label+'<select style="width:100%;min-width:0" class="select" id="'+id+'"'+(enabled?'':' disabled')+'>'+options+'</select></label>'
   const current=[model,provider,reasoning,wire&&wire!==reasoning?'sent as '+wire:''].filter(Boolean).map(E).join(' · ')
   target.innerHTML='<p class="muted">'+(session?'This thread':'Default chat')+'</p><p style="overflow-wrap:anywhere">'+(current||'No route reported')+'</p>'+
-    block('Model','routeModel',(selected<0?option(-1,model||'No model reported',true):'')+modelList,choices.length>0)+
+    block('Provider','routeProvider',(currentProvider<0?option(-1,provider||'Current provider',true):'')+providerList,providers.length>0)+
+    block('Model','routeModel',(selected<0?option(-1,model||'No model reported',true):'')+modelsFor(provider),currentProvider>=0)+
     block('Reasoning','routeEffort',(!levels.includes(reasoning)?option(-1,reasoning||'No level reported',true):'')+levelList,levels.length>0)+
     '<p class="muted" role="status" id="routeStatus"></p><div class="actionsRow">'+btn('reloadModel','Refresh','actionBtn')+'<button class="primary" id="routeApply" disabled>Apply</button></div>'
   const models=$('#routeModel'),effort=$('#routeEffort'),apply=$('#routeApply'),status=$('#routeStatus')
@@ -782,6 +787,15 @@ async function modelSheet(){
    apply.disabled=!modelChanged()&&!levelChanged()
    status.textContent=modelChanged()?'Apply the model first to check its reasoning levels.':
     !levels.length?'No adjustable reasoning levels reported for this route.':''
+  }
+  const providerField=$('#routeProvider')
+  providerField.onchange=()=>{
+   const slug=providers[Number(providerField.value)]?.[0]
+   models.innerHTML=(selected<0&&slug===provider?option(-1,model||'No model reported',true):'')+
+     (slug?modelsFor(slug):option(-1,model||'Current model',true))
+   models.disabled=!slug
+   effort.value=String(levels.indexOf(reasoning))
+   update()
   }
   models.onchange=effort.onchange=update
   update()
