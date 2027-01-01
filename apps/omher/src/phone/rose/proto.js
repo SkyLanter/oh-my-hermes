@@ -15,18 +15,16 @@ const header=(title,extra='')=>'<header class="header"><h1>'+title+'</h1>'+extra
 const escName={h:'Retarded Hermes',dot:'Dot',s2:'Slave 2',s3:'Slave 3',s4:'Slave 4',r2:'Reviewer · Slave 2',r3:'Reviewer · Slave 3',r4:'Reviewer · Slave 4'}
 const tabs=[['home','chats','Chats'],['fleet','layers','Fleet'],['needs','bell','Needs you'],['settings','tune','Settings']]
 const models=[['DeepSeek V4.1 Flash 1214','DeepSeek']]
-const voices=['Dictate a message','Voice conversation','Live voice']
 let cache={}
 try{cache=JSON.parse(localStorage.getItem('omher-phone-1')||'{}')||{}}catch{}
 if(new URLSearchParams(location.search).has('still'))cache={}
-const state=Object.assign({language:'English',medium:'Medium',theme:'Dark',motion:true,alerts:true,approvals:true,questions:true,errors:true,finished:false,models:{},efforts:{},voice:1,drafts:{},extra:[],lines:{},resolved:[],expanded:{218:true,'218-2':true},search:false},cache)
+const state=Object.assign({language:'English',medium:'Medium',theme:'Dark',motion:true,alerts:true,approvals:true,questions:true,errors:true,finished:false,models:{},efforts:{},drafts:{},extra:[],lines:{},resolved:[],expanded:{218:true,'218-2':true},search:false},cache)
 const save=()=>{if(sample)return;try{localStorage.setItem('omher-phone-1',JSON.stringify(state))}catch{}}
 const phone=$('#phone'),dlg=$('dialog'),page=$('#page')
 phone.insertAdjacentHTML('afterbegin',companions())
-let path='',parts=[],base='',sheet='',thread='',id='',chatKey='',homeFilter='All',q='',provider='All',modelQ='',jobFilter='All',tick=0,scrolls={},file=null,toastTimer,following=true,playing=false
+let path='',parts=[],base='',sheet='',thread='',id='',chatKey='',homeFilter='All',q='',provider='All',modelQ='',jobFilter='All',scrolls={},file=null,toastTimer,following=true,playing=false
 const sample=new URLSearchParams(location.search).has('still')
 if(sample)document.body.classList.add('still')
-if(sample&&new URLSearchParams(location.search).has('draft'))state.drafts['h/main']='How can we restore the collection script on NUC 1?'
 // Layout and persistent preferences
 function syncSettings(){
  const light=state.theme==='Light'||state.theme==='System'&&matchMedia('(prefers-color-scheme:light)').matches
@@ -54,7 +52,25 @@ function go(s,replace=false){
 function show(s){go(path+'?sheet='+s,true)}
 function dismiss(){go(path,true)}
 function toast(s){const n=$('#notice');n.textContent=s;n.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>n.hidden=true,2300)}
+// A cold launch may resolve one saved pin. Any navigation or interaction wins.
+let launch=location.hash?'skip':'waiting'
+function cancelLaunch(){launch='skip'}
+function launchShared(){
+ if(launch!=='waiting'||location.hash)return
+ const status=L.store.getState()
+ if(!status.botsRead||status.conn!=='open'||L.hermes()?.name!=='default')return
+ launch='pending'
+ void L.sharedThread().then(row=>{
+  if(launch!=='pending'||location.hash)return
+  launch='done'
+  if(row?.thread){L.pinnedId=row.thread;go('chat/default/'+row.thread,true)}
+ }).catch(cancelLaunch)
+}
+for(const event of ['pointerdown','keydown','hashchange','wheel']){
+ window.addEventListener(event,cancelLaunch,{once:true,capture:true})
+}
 function render(){
+ launchShared()
  const prior=path
  const [target,args='']=location.hash.replace(/^#\/?/,'').split('?')
  path=target||'home';sheet=new URLSearchParams(args).get('sheet')||''
@@ -66,7 +82,10 @@ function render(){
  if(parts.length>4||parts[3]&&!/^[a-zA-Z0-9_.-]+$/.test(parts[3])||!/^[a-zA-Z0-9_.:-]+$/.test(thread)){go('home',true);return}
  chatKey=id+'/'+thread
  if(prior!==path){if($('.scroll'))scrolls[prior]=$('.scroll').scrollTop;if(playing){speechSynthesis.cancel();playing=false}file=null}
- const hold=dlg.open&&!!sheet&&prior===path
+ phone.classList.toggle('direct',base==='chat')
+ dlg.classList.toggle('drawer',sheet==='drawer'&&base==='chat')
+ const hold=dlg.open&&!!sheet&&prior===path&&dlg.dataset.sheet===sheet
+ dlg.dataset.sheet=sheet
  if(dlg.open&&!hold)dlg.close()
  if(true){
   const pos=prior===path?$('.scroll')?.scrollTop:scrolls[path]
@@ -83,6 +102,8 @@ function render(){
  document.title=(base==='chat'||base==='watch'?L.name(id):base==='profile'?'Profile':tabs.find(t=>t[0]===base)?.[2]||'Chats')+' · omher'
 }
 function navigation(){
+ $('nav').hidden=base==='chat'
+ if(base==='chat')return
  const current=base==='chat'?'home':base==='watch'?(parts[3]||thread.startsWith('job')?'fleet':'home'):base
  const count=issues().length
  $('nav').innerHTML=tabs.map(([key,icon,name])=>'<a href="#/'+key+'" '+(current===key?'aria-current="page"':'')+'>'+ic(icon)+name+(key==='needs'&&count?'<em>'+count+'</em>':'')+'</a>').join('')
@@ -226,6 +247,13 @@ function prettyModel(m){
 }
 const group=(inner,cls='')=>'<div class="message '+cls+'">'+inner+'</div>'
 function reply(text,name,time,liveId=null){
+ if(base==='chat'){
+  return group('<div class="body">'+text+'</div><div class="actions">'+
+   btn('copy',ic('copy'),'','Copy reply')+
+   btn('listen',ic('volume'),'','Listen to reply')+
+   btn('message',ic('more'),'','More message actions')+
+   '<time>'+E(time)+'</time></div>')
+ }
  return group('<div class="msghead">'+avatarFor(name)+'<span class="grow">'+E(L.name(name))+'</span><time>'+E(time)+'</time></div><div class="body"'+(liveId==null?'':' data-live="'+liveId+'"')+'>'+text+'</div><div class="actions">'+btn('copy',ic('copy')+'Copy')+btn('listen',ic('volume')+'Listen')+btn('message',ic('more'),'more','More message actions')+'</div>')
 }
 function workSummary(key){
@@ -270,16 +298,72 @@ function transcript(){
  return html
 }
 function composer(){
- const model=selectedModel()
- const key=chatKeyOf()
  const draftText=state.drafts[chatKey]??''
- return '<form class="compose">'+(file?'<div id="clip"><span class="grow ellip">'+E(file.name)+'</span>'+btn('remove',ic('close'),'','Remove attachment')+'</div>':'')+'<textarea rows="1" maxlength="4000" id="input" autocomplete="off" aria-label="Message '+E(L.name(id))+'" placeholder="Message '+E(L.name(id))+'…">'+E(draftText)+'</textarea><div class="flexbar">'+btn('sheet:attach',ic('plus'),'','Attach')+btn('sheet:model',(/deepseek/i.test(model[0]+model[1])?Art.model:ic('stars'))+E(model[0])+ic('down'),'model',model[0])+btn('sheet:voice',ic('mic'),'','Voice options')+btn('send',ic('send'),'send','Send message')+'</div></form>'
+ const clip=file?'<div id="clip"><span class="grow ellip">'+E(file.name)+'</span>'+btn('remove',ic('close'),'','Remove attachment')+'</div>':''
+ return '<form class="compose">'+clip+
+  btn('sheet:attach',ic('plus'),'','Attach')+
+  '<textarea rows="1" maxlength="4000" id="input" autocomplete="off" aria-label="Message '+E(L.name(id))+'" placeholder="Message Hermes">'+E(draftText)+'</textarea>'+
+  btn('sheet:voice',ic('mic'),'','Keyboard dictation help')+
+  btn('send',ic('send'),'send','Send message')+'</form>'
 }
 function fit(){
  const field=$('#input')
  if(!field)return
  field.style.height='44px';field.style.height=Math.max(44,field.scrollHeight)+'px'
  $('.send').disabled=!field.value.trim()&&!file
+}
+function chatHeader(top){
+ const count=issues().length
+ const menu=btn('sheet:drawer',ic('menu')+(count?'<span class="alertDot"></span>':''),'menuButton','Menu'+(count?', '+count+' needs attention':''))
+ const heading=btn('sheet:threads','<span class="ellip">'+E(top)+'</span>'+ic('down'),'conversationTitle','Threads · '+E(top))
+ return '<header class="header chat minimal">'+menu+heading+btn('create',ic('compose'),'','New thread')+'</header>'
+}
+function drawer(){
+ const pending=issues().length
+ const command=(act,icon,label,value='')=>btn(act,ic(icon)+'<span class="ellip">'+E(label)+'</span>'+(value?'<small>'+E(value)+'</small>':''),'drawerRow')
+ const recent=threadList().filter(t=>t.id!=='main'&&t.id!==L.pinnedId&&!t.session).slice(0,6)
+ return [
+  command('openShared','pin','Retarded Hermes Main'),
+  command('goto:home','chats','Chats'),
+  command('goto:fleet','layers','Fleet Watch'),
+  command('goto:needs','bell','Approvals & questions',pending?String(pending):''),
+  command('sheet:usage','usage','Usage'),
+  command('goto:settings','tune','Settings'),
+  title('Conversation'),
+  command('sheet:model','stars',selectedModel()[0]),
+  command('sheet:work','activity','Work log'),
+  title('Recent chats'),
+  ...recent.map(t=>command('thread:'+t.id,t.id===thread?'check':'chat',t.name)),
+  command('sheet:threads','history','All threads'),
+ ].join('')
+}
+function usageBody(data){
+ const output=[]
+ const meter=(label,value)=>'<div class="row usageRow">'+row(E(label))+'<b>'+E(value)+'</b></div>'
+ for(const provider of data.providers||[]){
+  const windows=provider.windows||[]
+  output.push(title(E(provider.id)))
+  if(!windows.length)output.push(meter('Status',provider.state||'Unavailable'))
+  for(const w of windows){
+   const stale=w.stale||provider.state==='stale'||(w.resets_at&&w.resets_at*1000<=Date.now())
+   const value=stale?'Awaiting update':Number.isFinite(w.used_percent)?w.used_percent+'% used':w.limited?'Limited':'No reading'
+   output.push(meter(w.label,value))
+  }
+ }
+ for(const api of data.api_providers||[]){
+  output.push(title(E(api.provider)))
+  for(const [name,v] of [['Today',api.day],['This month',api.month]]){
+   if(Number.isFinite(v?.calls))output.push(meter(name,v.calls+' calls'))
+  }
+ }
+ return output.join('')||'<p>No usage records available.</p>'
+}
+function usageSheet(){
+ sheetFrame('Usage','<section id="usageStatus" aria-live="polite">Checking usage…</section>')
+ const target=$('#usageStatus')
+ void L.store.actions.usage().then(data=>{
+  target.innerHTML=usageBody(data)
+ }).catch(()=>{target.textContent='Usage unavailable. Check your connection and try again.'})
 }
 function chat(){
  const direct=base==='chat'
@@ -289,7 +373,7 @@ function chat(){
  const agent=parts[3]
  const top=direct?(threadList().find(t=>t.id===thread)?.name||'Main chat'):agent?'Subagent '+agent:'Watch only'
  const back=thread.startsWith('job')||base==='watch'&&thread.startsWith('job')?'fleet':'home'
- const head='<header class="header chat">'+btn('goto:'+back,ic('left'),'','Back')+avatarFor(id,!off)+row('<strong>'+E(L.name(id))+'</strong>',E(top))+(direct?btn('sheet:threads','Threads','threads'):btn('sheet:work',ic('activity'),'','Open work log'))+'</header>'
+ const head=direct?chatHeader(top):'<header class="header chat">'+btn('goto:'+back,ic('left'),'','Back')+avatarFor(id,!off)+row('<strong>'+E(L.name(id))+'</strong>',E(top))+btn('sheet:work',ic('activity'),'','Open work log')+'</header>'
  if(off){
   const seen=m?.updated?L.ago(m.updated):''
   return head+'<div class="scroll"><div class="empty">'+ic('offline')+'<h2>'+E(L.name(id))+' is offline</h2><p>'+(seen?'Last seen '+E(seen)+'. ':'')+'The chat will resume when the machine reconnects.</p>'+btn('retry',ic('refresh')+'Retry connection','primary')+btn('relay','Ask Retarded Hermes','outline')+'</div></div>'
@@ -450,7 +534,6 @@ function fleet(){
  '<div class="heading edge">Jobs <span class="muted">'+list.length+'</span><span class="grow"></span>'+btn('fold',ic('compact')+'Collapse all')+'</div>'+
  (list.length?list.map((j,i)=>jobCard(j,i===0)).join(''):'<div class="empty">'+ic('layers')+'<h2>'+(feed.feed?'No jobs':'Loading jobs…')+'</h2>'+(feed.error?'<p>'+E(feed.error)+'</p>':'')+'</div>')+'</div>'
 }
-function updateTree(){}
 function watched(){
  if(id.startsWith('fleet:'))return fleetStream()
  const b=L.bots().find(x=>x.name===id)
@@ -490,35 +573,7 @@ function fleetStream(){
  return html
 }
 
-let token=0
-const phrases=['I’m replaying the boundary event against the saved cursor.','Only one copy made it into the session log. I’ll check the next reconnect.','The next batch starts after the cursor. I’m comparing the event IDs.']
-function tokenText(){const t=phrases[Math.floor(token/24)%3].split(' ');return t.slice(0,sample?t.length:token%24+1).join(' ')}
-function liveCall(){
- const step=tick%12
- return '<div class="tool"><div class="line">'+(step<8?'<i class="spin"></i>':ic('check'))+row('Run tests')+'<small class="'+(step<8?'rose':'green')+'">'+(step<8?'Running':'Passed')+'</small></div><pre>cargo test '+['reconnect','replay_cursor','resume_session'][Math.floor(tick/12)%3]+(step>=8?'\n6 passed · 0 failed':'')+'</pre></div>'
-}
-// Update only the fields affected by a tick. Keep focus and the scroll anchor intact.
-if(false)setInterval(()=>{
- if(document.hidden||!['fleet','watch'].includes(base))return
- token++
- const tokens=$('#tokens')
- if(tokens&&tokens.textContent!==tokenText()){
-  tokens.textContent=tokenText()
-  if(following)toEnd()
- }
- if(token%6)return
- tick++
- if(base==='fleet')updateTree()
- if(base==='watch'&&parts[3]&&up(id[1])&&activeJob().id===218&&id.startsWith('s')&&!sheet){
-  const now=agentState(batch(activeJob(),Number(id[1])),Number(parts[3]))[0]
-  const shown=tokens?'Active':$('.stream .empty')?'Idle':'Done'
-  if(now!==shown)render()
- }
- if($('#liveCall')&&[0,8].includes(tick%12))$('#liveCall').innerHTML=liveCall()
- if($('#currentStep'))$('#currentStep').textContent=stepText()
-},165)
-
-// The sample needs no heavy runtime. Render a bounded, acyclic Mermaid TD flowchart.
+// Render a bounded, acyclic Mermaid TD flowchart.
 function mermaidSvg(code){
  const src=String(code||'').split('\n').map(x=>x.trim()).filter(Boolean)
  if(!src.length||!/^flowchart|^graph/i.test(src[0]))return null
@@ -559,7 +614,7 @@ function liveIssues(){
   const it=a.item
   const bot=a.bot.split('#')[0]
   const kind=it.kind==='approval'?'Approval':it.kind==='secure'?'Question':'Question'
-  out.push({key:a.bot+'|'+it.id,kind,color:it.kind==='approval'?'amber':'violet',from:L.name(bot),time:L.clock(it.ts),name:it.title||it.question||'Question',body:it.command||it.question||'',action:it.kind==='approval'?'Review':'Reply',act:'ask:'+encodeURIComponent(a.bot+'|'+it.id),bot:a.bot,item:it})
+  out.push({key:a.bot+'|'+it.id,kind,color:it.kind==='approval'?'amber':'violet',from:L.name(bot),time:L.clock(it.ts),name:it.title||it.question||'Question',body:it.command||it.question||'',action:'Review',act:'ask:'+encodeURIComponent(a.bot+'|'+it.id),bot:a.bot,item:it})
  }
  for(const [bot,c] of Object.entries(st.chats)){
   const items=c.items||[]
@@ -575,7 +630,7 @@ function liveIssues(){
  return out
 }
 function issues(){return liveIssues().filter(i=>!state.resolved.includes(i.key))}
-let showHistory=false
+let showHistory=false,reviewKey=''
 function inbox(){
  const all=liveIssues()
  const list=showHistory?all.filter(i=>state.resolved.includes(i.key)):issues()
@@ -590,7 +645,7 @@ function settings(){
  return header('Settings')+'<div class="scroll">'+title('Appearance')+
  rows(entry('sheet:theme','moon','Theme',state.theme)+entry('sheet:medium','text','Text size',state.medium)+entry('sheet:language','globe','Language',state.language)+toggle('motion','Rose Tide motion','stars'))+
  title('Notifications')+rows(toggle('alerts','Push alerts','bell')+entry('sheet:alerts','tune','Alert types',['errors','approvals','questions','finished'].filter(k=>state[k]).length+' of 4'))+
- title('Chat')+rows(entry('sheet:defaultVoice','mic','Voice mode',state.voice===0?'Dictation':'Conversation')+entry('sheet:connect','gateway','Connection',L.store.getState().conn==='open'?'Connected':'Offline'))+
+ title('Chat')+rows(entry('sheet:defaultVoice','mic','Dictation','Phone keyboard')+entry('sheet:connect','gateway','Connection',L.store.getState().conn==='open'?'Connected':'Offline'))+
  title('Profiles')+rows(L.bots().map(b=>entry('goto:profile/'+b.name,'computer',E(b.display_name),E(b.description||'').slice(0,32))).join(''))+
  '<p class="footnote">Profiles are saved on NUC 1 through OMH. SOUL.md is never changed here.</p></div>'
 }
@@ -609,8 +664,6 @@ function modelChooser(){
  return search('modelQ',modelQ,'Search models')+'<div class="line options"><select class="select grow" id="provider" aria-label="Provider">'+options(['All providers','DeepSeek','OpenAI','Claude','Gemini'],provider)+'</select>'+
  btn('resetModel','Reset','rose')+'</div><div class="models">'+modelRows()+'</div>'
 }
-const briefLog=['Read the schedule','Check the last run','Find the collector','Verify server time','Read the NUC 1 profile','Check the scripts folder','Read the brief settings','Find the last good snapshot','Check the job ID','Read the failure notice','Compare recent runs','Check for duplicate alerts','Find other collectors','Read saved preferences','Check the timer','Count missed updates','Read the pause policy','Check active runs','Pause this job','Confirm it is paused','Check the next run','Record the missing file','Save the event','Prepare the summary','Post the notice']
-function stepText(){return ['Reading the saved cursor','Replaying session events','Checking test output'][Math.floor(tick/4)%3]+' · '+(tick%4+1)+'s'}
 function logLine(k,name,command,out,fail=false){
  return '<details class="step" id="step'+k+'" '+(fail?'open':'')+'><summary>'+ (fail?'<span class="bad">'+ic('alert')+'</span>':'<span class="green">'+ic('check')+'</span>')+'<small>'+String(k).padStart(2,'0')+'</small>'+row(name)+ic('down')+'</summary><code>'+E(command)+'\n<span class="'+(fail?'bad':'green')+'">'+E(out)+'</span></code></details>'
 }
@@ -638,27 +691,29 @@ function profilePage(){
 }
 const profileDraft={}
 
-function voiceOptions(){
- return choose('voice:0','mic',voices[0],'Turn speech into text. Review it before sending.',state.voice===0)+
- choose('voice:1','voice',voices[1],'Talk back and forth. Interrupt at any time.',state.voice===1)+
- '<div class="choice muted">'+ic('stars')+row('Live voice','Needs an OpenAI key. Usage is billed separately.')+'</div><p class="voiceNote">The microphone starts only after you choose a mode.</p>'
-}
 function sheetFrame(name,body,foot=''){
  dlg.innerHTML='<section class="sheet"><div class="sheetHead"><h2 class="grow" id="sheetTitle" tabindex="-1">'+name+'</h2>'+btn('dismiss',ic('close'),'','Close')+'</div><div class="sheetBody">'+body+'</div>'+(foot?'<div class="sheetFoot">'+foot+'</div>':'')+'</section>'
  if(!dlg.open)dlg.showModal()
  $('#sheetTitle').focus({preventScroll:true})
 }
 function showSheet(){
- if(['model','attach','threads','voice','speaking','message'].includes(sheet)&&base!=='chat'&&!(base==='watch'&&sheet==='message'))return dismiss()
+ if(['model','attach','threads','voice','drawer','usage','message'].includes(sheet)&&base!=='chat'&&!(base==='watch'&&sheet==='message'))return dismiss()
  const f=sheetFrame
  switch(sheet){
   case 'model':
    return f('Choose model',modelChooser(),'<div class="line reason">'+row('Reasoning')+'<select aria-label="Reasoning" class="select" id="effort">'+options(['None','Minimal','Low','Medium','High','Extra high','Max'],state.efforts[chatKey]||'Low')+'</select></div>')
+  case 'drawer':
+   return f('Menu',drawer(),btn('create',ic('compose')+'New thread','primary'))
+  case 'usage':return usageSheet()
+  case 'review':{
+   const issue=liveIssues().find(item=>encodeURIComponent(item.key)===reviewKey)
+   if(!issue)return f('Request','<p>This request is no longer pending.</p>')
+   const details='<h3>'+E(issue.name)+'</h3><p>'+E(issue.body)+'</p><p class="muted">Respond in the original session on Desktop.</p>'
+   return f(E(issue.kind),details,btn('dismiss','Done','primary'))
+  }
   case 'voice':
   case 'defaultVoice':
-   return f('Voice mode',voiceOptions(),sheet==='defaultVoice'?btn('dismiss','Done','primary'):'<div class="actionsRow">'+btn('dismiss','Cancel','actionBtn')+btn('start','Start','primary')+'</div>')
-  case 'speaking':
-   return f(state.voice?'Voice conversation':'Dictation','<div class="talk">'+ic('voice')+'<h3>Listening</h3><p id="spoken"></p>'+(state.voice?'<p class="muted">Retarded Hermes · The reconnect tests passed on Slave 2.</p>':'')+'</div>',btn(state.voice?'dismiss':'useVoice',state.voice?'End':'Use in message','primary'))
+   return f('Keyboard dictation','<p>Tap the microphone on your phone keyboard to dictate. Check the text before you send it. To hear a reply, tap the speaker below it.</p>',sheet==='voice'?btn('keyboard','Open keyboard','primary'):btn('dismiss','Done','primary'))
   case 'threads':
    return f('Threads',threadList().map(t=>{
     const latest=state.lines['h/'+t.id]?.at(-1)
@@ -666,10 +721,7 @@ function showSheet(){
    }).join(''),btn('create',ic('plus')+'New thread','primary'))
   case 'attach':return f('Attach',choose('pick:photo','photo','Photo library')+choose('pick:camera','camera','Take a photo')+choose('pick:file','file','Browse files')+'')
   case 'work':return f('Work log',workLog())
-  case 'message':return f('Message actions',choose('sheet:work','activity','Open work log')+choose('feedback','alert','Not useful'))
-  case 'brief':return f('15-minute brief','<p class="bad">Paused on NUC 1 at 2:50</p><p>The collector is missing from the scripts folder. The last run collected no new data.</p>'+rows(entry('log','activity','Work log','1 failure')),btn('draft','Ask Retarded Hermes','primary'))
-  case 'approval':return f('Recovery test','<p>Use one slot on Slave 4 for about 5 minutes? This test checks whether a stalled job triggers a single alert.</p><p>Demo decision only.</p>','<div class="actionsRow">'+btn('decide:decline','Decline','actionBtn')+btn('decide:allow','Approve once','primary')+'</div>')
-  case 'question':return f('Session range','<p>Choose the sessions for F-218 in this demo.</p>'+choose('decide:recent','clock','Last 7 days')+choose('decide:all','database','All saved sessions'))
+  case 'message':return f('Message actions',choose('sheet:work','activity','Open work log'))
   case 'alerts':return f('Alert types',rows(toggle('approvals','Approvals')+toggle('questions','Questions')+toggle('finished','Finished work')+toggle('errors','Errors'))+'<p>'+(state.alerts?'These are your preferred alerts.':'Push alerts are off. Your choices are saved.')+'</p>',btn('dismiss','Done','primary'))
   case 'language':return f('Language','<p>Choose a preference for the app. This preview stays in English.</p>'+['English','한국어','日本語','中文'].map(l=>choose('set:'+l,'',l,'',l===state.language)).join(''))
   case 'theme':case 'medium':
@@ -680,7 +732,6 @@ function showSheet(){
  }
 }
 
-// These controls only change this local preview. No network transport is installed.
 function draft(s){
  const key=base==='chat'?chatKey:'h/main'
  state.drafts[key]=(state.drafts[key]?state.drafts[key]+'\n':'')+s
@@ -695,7 +746,8 @@ function act(action,el){
    void L.sharedThread().then(row=>{
     if(location.hash!==before)return
     if(!row)return toast('Shared conversation unavailable')
-    go('chat/default/'+row.thread,false)
+    L.pinnedId=row.thread
+    go('chat/default/'+row.thread,!!sheet)
    }).catch(()=>{if(location.hash===before)toast('Shared conversation unavailable')})
    break
   }
@@ -717,9 +769,7 @@ function act(action,el){
   case 'toggle':
    state[v]=!state[v];save();syncSettings();el.setAttribute('aria-checked',state[v]);break
   case 'set':state[sheet]=v;save();syncSettings();dismiss();break
-  case 'voice':state.voice=+v;save();sheetFrame('Voice mode',voiceOptions(),$('.sheetFoot').innerHTML);break
-  case 'start':show('speaking');break
-  case 'useVoice':draft($('#spoken').textContent);break
+  case 'keyboard':dismiss();$('#input')?.focus();break
   case 'model':state.models[chatKey]=+v;save();dismiss();break
   case 'resetModel':delete state.models[chatKey];delete state.efforts[chatKey];save();provider='All';modelQ='';showSheet();break
   case 'resetSearch':provider='All';modelQ='';showSheet();break
@@ -740,16 +790,22 @@ function act(action,el){
     if(navigator.clipboard?.writeText)navigator.clipboard.writeText(body.innerText).then(()=>toast('Copied'),fallback)
     else fallback()
    }else if(window.speechSynthesis){
-    if(playing){speechSynthesis.cancel();playing=false;el.innerHTML=ic('volume')+'Listen';return}
+    if(playing){speechSynthesis.cancel();playing=false;return}
     const u=new SpeechSynthesisUtterance(body.innerText)
-    playing=true;el.innerHTML=ic('pause')+'Stop'
-    u.onend=u.onerror=e=>{playing=false;el.innerHTML=ic('volume')+'Listen';if(e.type==='error'&&e.error!=='interrupted')toast('Voice is unavailable on this device')}
+    const prior=el.innerHTML
+    const label=el.getAttribute('aria-label')
+    playing=true;el.innerHTML=ic('pause')+(label?'':'Stop')
+    if(label)el.setAttribute('aria-label','Stop listening')
+    u.onend=u.onerror=e=>{
+     playing=false;el.innerHTML=prior
+     if(label)el.setAttribute('aria-label',label)
+     if(e.type==='error'&&e.error!=='interrupted')toast('Voice is unavailable on this device')
+    }
     speechSynthesis.speak(u)
    }else toast('Voice is unavailable on this device')
    break
   }
   case 'message':show('message');break
-  case 'feedback':dismiss();toast('Feedback noted in this preview');break
   case 'pick':{
    const input=$('#upload');input.value='';input.accept=v==='file'?'':'image/*'
    if(v==='camera')input.setAttribute('capture','environment');else input.removeAttribute('capture')
@@ -757,21 +813,17 @@ function act(action,el){
   }
   case 'remove':file=null;render();break
   case 'latest':toEnd();break
-  case 'inspect':show('brief');break
-  case 'log':go('chat/h/main?sheet=work',true);break
   case 'failure':{
    const step=dlg.querySelector('details[data-fail="true"]')
    if(step){step.open=true;step.scrollIntoView({block:'center'})}
    break
   }
-  case 'draft':draft('How can we restore the missing collection script on NUC 1?');break
   case 'relay':{const h=L.hermes();draft('Can you check the connection to '+L.name(id)+'?');break}
   case 'send':send();break
   case 'retry':
    el.disabled=true;el.innerHTML='<span class="spin"></span> Connecting…'
    void L.store.actions.reloadBots().then(()=>{render();toast(botOnline(L.bots().find(b=>b.name===id)||{status:'offline',host:true})?L.name(id)+' is online':'Still offline')}).catch(()=>{render();toast('Could not check the connection')})
    break
-  case 'resetLink':state.reconnected=false;save();dismiss();toast('Slave 3 is offline in the demo');break
   case 'history':showHistory=!showHistory;render();break
   case 'pfpick':{window.__pf=id;const input=$('#upload');input.value='';input.accept='image/*';input.dataset.profile='1';input.click();break}
   case 'pfclear':profileDraft[id]={...(profileDraft[id]||{}),avatar:null};toast('Built-in face selected. Save to apply.');break
@@ -787,12 +839,7 @@ function act(action,el){
   }
   case 'restore':state.resolved=state.resolved.filter(k=>k!==v);save();render();break
   case 'resolve':state.resolved.push(v);save();render();toast('Moved to history');break
-  case 'decide':{
-   const key=sheet==='question'?'ask':'approve'
-   if(!state.resolved.includes(key))state.resolved.push(key)
-   save();dismiss();toast(({allow:'Approved once',decline:'Declined',recent:'Last 7 days',all:'All saved sessions'})[v]+' · Demo')
-   break
-  }
+  case 'ask':reviewKey=v;show('review');break
  }
 }
 document.addEventListener('click',e=>{
@@ -818,7 +865,22 @@ dlg.addEventListener('cancel',e=>{e.preventDefault();dismiss()})
 let touchY
 dlg.addEventListener('touchstart',e=>{touchY=e.target.closest('.sheetHead')||e.target.classList.contains('sheet')?e.touches[0].clientY:null},{passive:true})
 dlg.addEventListener('touchend',e=>{if(touchY!=null&&e.changedTouches[0].clientY-touchY>60)dismiss();touchY=null},{passive:true})
-window.roseRender=()=>{const a=document.activeElement; if(a&&(a.id==='input'||a.id==='search'||a.id==='pfName'||a.id==='pfDesc'||a.id==='modelQ'))return; render()}
+window.roseRender=()=>{
+ const active=document.activeElement
+ // Typing should not hide a streamed reply. Leave the input, selection and
+ // software keyboard alone while updating only the conversation.
+ if(active?.id==='input'&&base==='chat'&&!sheet){
+  const stream=$('.stream')
+  if(!stream)return
+  const pos=stream.scrollTop
+  stream.innerHTML=transcript()
+  if(following)toEnd()
+  else {stream.scrollTop=pos;checkFollow()}
+  return
+ }
+ if(['search','pfName','pfDesc','pfTitle','modelQ'].includes(active?.id))return
+ render()
+}
 window.addEventListener('hashchange',render)
 matchMedia('(prefers-color-scheme:light)').addEventListener('change',syncSettings)
 syncSettings();viewport();render()
