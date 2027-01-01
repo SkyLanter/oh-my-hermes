@@ -4694,6 +4694,9 @@ export interface Actions {
   newThreadWith(bot: string, first: string): Promise<string | null>;
   /** Show thread `thread` of `bot` (reads its messages the first time); null = the bot's main chat. */
   openThread(bot: string, thread: string | null): Promise<void>;
+  /** Only the single-chat phone shell opts into this scope. Null waits for pin resolution. */
+  phonePin(thread: string | null): void;
+  refreshPhonePin(force?: boolean): Promise<void>;
   /** Load `thread`'s messages into the store without switching away from the main chat (inline preview and link reply). */
   peekThread(bot: string, thread: string): Promise<ThreadPeekResult>;
   /** Send in a thread; the first message names it. Returns the observed outcome instead of resolving silently on error. */
@@ -6026,11 +6029,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** A thread's open (thread.open) in flight, per chat key: a click while the automatic open runs waits for it,
    *  never a second open (two session.resume of one thread at once). */
   const threadOpens = new Map<string, Promise<void>>();
+  let phonePin: string | null | undefined;
+  let pinReading = false;
+  let pinVersion = "";
+  const outsidePin = (bot: string, thread: string) =>
+    phonePin !== undefined && (bot !== "default" || !phonePin || thread !== phonePin);
   const threadResyncPending = new Set<string>();
   /** Per thread chat: the number of the open whose answer still counts (a given-up open's late answer is dropped). */
   const threadOpenGen = new Map<string, number>();
   let threadOpenSeq = 0;
   const openOnce = (bot: string, thread: string): Promise<void> => {
+    if (outsidePin(bot, thread)) return Promise.resolve();
     const key = threadKey(bot, thread);
     let run = threadOpens.get(key);
     if (!run) {
@@ -7404,7 +7413,40 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (thread && first.trim()) await actions.threadSend(bot, thread, first);
       return thread;
     },
+    phonePin(thread) {
+      if (phonePin !== thread) pinVersion = "";
+      phonePin = thread;
+    },
+    async refreshPhonePin(force = false) {
+      const thread = phonePin;
+      if (!thread || pinReading || state.conn !== "open") return;
+      const bot = "default", key = threadKey(bot, thread);
+      const previous = state.chats[key], connection = state.connectionId;
+      if (!previous || (!previous.loaded && !previous.openError) || previous.turn || previous.pendingTurn ||
+          previous.persistentStarts?.length || previous.queue?.length || threadOpens.has(key)) return;
+      // A read crossing a send, streamed event, reconnect or another open never overwrites it.
+      const current = () => phonePin === thread && state.conn === "open" && state.connectionId === connection &&
+        state.chats[key] === previous && !threadOpens.has(key);
+      pinReading = true;
+      try {
+        const { threads } = await threadReq("thread.list", { bot });
+        const row = threads.find(t => t.thread === thread);
+        if (!row || row.running || !current()) return;
+        const version = JSON.stringify([row.message_count, row.last, row.needs, row.preview]);
+        if (!force && version === pinVersion && !previous.openError) return;
+        const since = now();
+        const res = await threadReq("thread.open", { bot, thread });
+        if (!current() || res.thread !== thread || res.running) return;
+        dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: thread }, now: now(), since, thread: true });
+        pinVersion = version;
+      } catch {
+        // Background read failures leave the last successful transcript and unsent drafts untouched.
+      } finally {
+        pinReading = false;
+      }
+    },
     async openThread(bot, thread) {
+      if (outsidePin(bot, thread ?? "")) return;
       if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
       if (!thread) return selectBot(bot);
       dispatch({ type: "ui.thread", bot, thread });
