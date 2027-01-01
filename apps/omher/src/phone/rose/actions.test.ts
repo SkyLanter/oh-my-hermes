@@ -132,3 +132,15 @@ it("hides account fields and expired percentages from the usage drawer", () => {
   expect(html).toContain("7 calls");
   expect(html).not.toMatch(/private|72%/);
 });
+
+it("uses the short shared name only for the matched ID and leaves the thread keys intact", () => {
+  const code = source.slice(source.indexOf("const threadList="), source.indexOf("function lastOf"));
+  const threads = { default: [
+    {thread:"local-pin",title:"Retarded Hermes Main"},
+    {thread:"local-other",title:"Other Main"},
+  ]};
+  const L = { pinnedId:"local-pin", store:{getState:()=>({threads})}, plain:String, clock:()=>"" };
+  const rows = runInNewContext(code+"\nthreadList()", {id:"default",L,lastOf:()=>""});
+  expect(rows[1]).toMatchObject({id:"local-pin",name:"Retarded Hermes"});
+  expect(rows[2]).toMatchObject({id:"local-other",name:"Other Main"});
+});

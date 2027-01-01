@@ -166,11 +166,13 @@ function homeList(){
  let h=''
  const head=L.hermes()
  if(head&&homeFilter!=='Reviewers'&&!(homeFilter==='Offline'&&botOnline(head))&&!(homeFilter==='Working'&&!botOnline(head))){
-  const text=head.name==='default'?'Retarded Hermes Main':lastText(head)
-  if(matches(head.display_name+' '+text)){
+  const pinned=head.name==='default'
+  const name=pinned?'Retarded Hermes':head.display_name
+  const text=pinned?'':lastText(head)
+  if(matches(name+' '+text)){
    const bold=text.split(/(?<=[.!?])\s/)[0].slice(0,90)
    const rest=text.slice(bold.length).trim()
-   h+=btn(head.name==='default'?'openShared':'goto:chat/'+head.name+'/main','<div class="row">'+avatarFor(head.name,botOnline(head))+'<div class="grow"><strong>'+E(head.display_name)+'</strong><div class="smallBadge rose">'+ic('pin')+'Pinned · '+E(machineLabel(head))+'</div></div><time>'+E(head.name==='default'?'':lastTime(head))+'</time></div>'+(text?'<p class="clamp">'+(bold?'<b>'+E(bold)+'</b> ':'')+E(rest.slice(0,220))+'</p>':'<p class="muted">No messages yet.</p>'),'featured')
+   h+=btn(head.name==='default'?'openShared':'goto:chat/'+head.name+'/main','<div class="row">'+avatarFor(head.name,botOnline(head))+'<div class="grow"><strong>'+E(name)+'</strong><div class="smallBadge rose">'+ic('pin')+'Pinned · '+E(machineLabel(head))+'</div></div><time>'+E(head.name==='default'?'':lastTime(head))+'</time></div>'+(text?'<p class="clamp">'+(bold?'<b>'+E(bold)+'</b> ':'')+E(rest.slice(0,220))+'</p>':pinned?'':'<p class="muted">No messages yet.</p>'),'featured')
   }
  }
  const dot=all.find(b=>L.kindOf(b.name)==='dot')
@@ -225,8 +227,8 @@ const chatThread=()=>thread==='main'?null:thread
 const chatKeyOf=()=>thread==='main'?id:L.threadKey(id,thread)
 const threadList=()=>{
  const rows=L.store.getState().threads[id]||[]
- const main={id:'main',name:'Main chat',preview:L.plain(lastOf(id)||'').slice(0,90),time:''}
- const listed=[main,...rows.map(r=>({id:r.thread,name:r.title||'Thread',preview:L.plain(r.preview||''),time:L.clock(r.last||r.started_at),running:r.running}))]
+ const main={id:'main',name:'Default chat',preview:L.plain(lastOf(id)||'').slice(0,90),time:''}
+ const listed=[main,...rows.map(r=>({id:r.thread,name:id==='default'&&r.thread===L.pinnedId?'Retarded Hermes':r.title||'Thread',preview:L.plain(r.preview||''),time:L.clock(r.last||r.started_at),running:r.running}))]
  if(rows.length)return listed
  const feed=L.fleet().feed
  const nuc=feed&&feed.machines.find(m=>m.id==='nuc1')
@@ -325,7 +327,7 @@ function drawer(){
  const command=(act,icon,label,value='')=>btn(act,ic(icon)+'<span class="ellip">'+E(label)+'</span>'+(value?'<small>'+E(value)+'</small>':''),'drawerRow')
  const recent=threadList().filter(t=>t.id!=='main'&&t.id!==L.pinnedId&&!t.session).slice(0,6)
  return [
-  command('openShared','pin','Retarded Hermes Main'),
+  command('openShared','pin','Retarded Hermes'),
   command('goto:home','chats','Chats'),
   command('goto:fleet','layers','Fleet Watch'),
   command('goto:needs','bell','Approvals & questions',pending?String(pending):''),
@@ -373,7 +375,7 @@ function chat(){
  const m=b?L.machineOf(b.name):null
  const off=!!b&&!direct&&!botOnline(b)
  const agent=parts[3]
- const top=direct?(threadList().find(t=>t.id===thread)?.name||'Main chat'):agent?'Subagent '+agent:'Watch only'
+ const top=direct?(id==='default'&&thread===L.pinnedId?'Retarded Hermes':threadList().find(t=>t.id===thread)?.name||'Default chat'):agent?'Subagent '+agent:'Watch only'
  const back=thread.startsWith('job')||base==='watch'&&thread.startsWith('job')?'fleet':'home'
  const head=direct?chatHeader(top):'<header class="header chat">'+btn('goto:'+back,ic('left'),'','Back')+avatarFor(id,!off)+row('<strong>'+E(L.name(id))+'</strong>',E(top))+btn('sheet:work',ic('activity'),'','Open work log')+'</header>'
  if(off){
@@ -531,7 +533,7 @@ function fleet(){
  const list=all.filter(j=>jobFilter==='All'||j.mode===jobFilter)
  const live=feed.feed?'<span class="smallBadge rose"><i class="dotmark rose"></i>Live</span>':'<span class="smallBadge gray"><i class="dotmark gray"></i>'+(feed.error?'Unavailable':'Loading')+'</span>'
  const h=L.hermes()
- return header('Fleet',live+btn('goto:chat/'+(h?h.name:'default')+'/main',ic('chats'),'','Talk to Retarded Hermes'))+
+ return header('Fleet',live+btn('openShared',ic('chats'),'','Talk to Retarded Hermes'))+
  '<div class="scroll">'+chips(['All','Running','Review','Done'],jobFilter,'jobs')+
  '<div class="heading edge">Jobs <span class="muted">'+list.length+'</span><span class="grow"></span>'+btn('fold',ic('compact')+'Collapse all')+'</div>'+
  (list.length?list.map((j,i)=>jobCard(j,i===0)).join(''):'<div class="empty">'+ic('layers')+'<h2>'+(feed.feed?'No jobs':'Loading jobs…')+'</h2>'+(feed.error?'<p>'+E(feed.error)+'</p>':'')+'</div>')+'</div>'
