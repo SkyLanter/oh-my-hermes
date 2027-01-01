@@ -120,6 +120,7 @@ fn mime(p: &Path) -> &'static str {
         "css" => "text/css; charset=utf-8",
         "svg" => "image/svg+xml",
         "png" => "image/png",
+        "jpg" => "image/jpeg",
         "webp" => "image/webp",
         "woff2" => "font/woff2",
         "json" => "application/json",
@@ -155,12 +156,11 @@ fn handle(mut c: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
             if f.is_file() {
                 let body = fs::read(&f)?;
                 // Only the Vite image is immutable. Phone JS/CSS aliases can be replaced in place.
-                if versioned_sky(&path)
-                    && body.starts_with(b"\x89PNG\r\n\x1a\n")
+                if cacheable_sky(&path, &body)
                     && fs::symlink_metadata(&f).is_ok_and(|m| m.is_file())
                 {
                     return respond_with_cache(
-                        &mut c, 200, "image/png", &body, "private, max-age=31536000, immutable",
+                        &mut c, 200, mime(&f), &body, "private, max-age=31536000, immutable",
                     );
                 }
                 return respond(&mut c, 200, mime(&f), &body);
@@ -371,11 +371,17 @@ fn entry_pair(entry: &str) -> Option<(&str, &str)> {
 
 fn versioned_sky(url: &str) -> bool {
     url.strip_prefix("/assets/night-sky-")
-        .and_then(|s| s.strip_suffix(".png"))
+        .and_then(|s| s.strip_suffix(".png").or_else(|| s.strip_suffix(".jpg")))
         .is_some_and(|hash| {
             hash.len() == 8
                 && hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         })
+}
+
+fn cacheable_sky(url: &str, body: &[u8]) -> bool {
+    versioned_sky(url)
+        && ((url.ends_with(".png") && body.starts_with(b"\x89PNG\r\n\x1a\n"))
+            || (url.ends_with(".jpg") && body.starts_with(b"\xff\xd8\xff")))
 }
 
 // Vite can repeat the same URL in several rules. Skip the hint if the selected
@@ -435,6 +441,20 @@ mod entry_tests {
     const PAGE: &str = r#"<script src="/assets/phone-A_v2.js"></script><link href="/assets/phone-X-7.css">"#;
 
     #[test]
+    fn only_cache_jpeg_and_png_when_both_name_and_signature_match() {
+        let jpg = "/assets/night-sky-Az_-12X0.jpg";
+        let png = "/assets/night-sky-Az_-12X0.png";
+        assert_eq!(mime(Path::new(jpg)), "image/jpeg");
+        assert!(cacheable_sky(jpg, b"\xff\xd8\xff\xe0"));
+        assert!(cacheable_sky(png, b"\x89PNG\r\n\x1a\n"));
+        assert!(!cacheable_sky(jpg, b"\x89PNG\r\n\x1a\n"));
+        assert!(!cacheable_sky(png, b"\xff\xd8\xff"));
+        assert!(!cacheable_sky("/assets/night-sky.jpg", b"\xff\xd8\xff"));
+        assert!(!versioned_sky(&format!("{jpg}?v=2")));
+        assert_eq!(sky_url(&format!("url({jpg}) url({png})")), None);
+    }
+
+    #[test]
     fn only_a_single_vite_image_path_qualifies() {
         let sky = "/assets/night-sky-Az_-12X0.png";
         assert!(versioned_sky(sky));
@@ -470,8 +490,8 @@ mod entry_tests {
         fs::write(assets.join("phone-A_v2.js"), "script").unwrap();
         let original = format!("<head>{PAGE}</head>");
         let css = assets.join("phone-X-7.css");
-        for hash in ["A1234567", "B7654321"] {
-            let file = format!("night-sky-{hash}.png");
+        for hash in ["A1234567.png", "B7654321.png", "C1234567.jpg"] {
+            let file = format!("night-sky-{hash}");
             let url = format!("/assets/{file}");
             fs::write(&css, format!(r#"url("{url}") url({url})"#)).unwrap();
             assert_eq!(swap_assets(&original, &root), original);
