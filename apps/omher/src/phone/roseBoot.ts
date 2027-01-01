@@ -45,4 +45,5 @@ void getStore().actions.init();
 startLive();
 await loadScript(artUrl);
 await loadScript(protoUrl);
-attachHorizon(document.getElementById('phone')!);
+const localSky = import.meta.glob<string>("./rose/assets/local-sky.jpg", { eager:true, query:"?url", import:"default" });
+attachHorizon(document.getElementById("phone")!,localSky["./rose/assets/local-sky.jpg"]);

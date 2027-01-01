@@ -461,3 +461,9 @@ dialog {padding-inline:var(--safe-left) var(--safe-right)}
   transform:translate(-50%,-50%);opacity:.94;
 }
 :root:not(.light) #phone.direct .message {text-shadow:0 1px 4px #000,0 0 10px #0009}
+
+/* When using a private plate, leave its black level and original colors intact. */
+:root:not(.light) #phone.direct.reference-sky #sky {display:none}
+:root:not(.light) #phone.direct.reference-sky {background:#000;--chrome:#000;--surface:#000}
+:root:not(.light) #phone.direct.reference-sky #page {background:none}
+:root:not(.light) #phone.direct.reference-sky .horizon {opacity:1;top:45.51%}
