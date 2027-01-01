@@ -112,6 +112,8 @@ void main(){
   float aspect=(size.x/size.y)/(899./1750.);
   vec2 uv=.5+(gl_FragCoord.xy/size-.5)*vec2(min(1.,aspect),-min(1.,1./aspect));
   vec2 scene=(uv*vec2(899.,1750.)-vec2(442.,820.))/vec2(116.,-116.);
+  // Move 10% closer around the shadow, keeping its screen position and the same sky.
+  scene/=1.10;
   frag=vec4(clockTime<0. ? skyAt(scene) : night(scene,clockTime),1.);
 }`;
 
