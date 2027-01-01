@@ -258,10 +258,6 @@ function startHorizon(host: HTMLElement, plate: HTMLImageElement) {
     }
     const moving=!reduce.matches && !document.body.classList.contains("paused");
     const hold=covered();
-    if (hold && moving && drawing && !still) {
-      pacing.pause();
-      return;
-    }
     if(!moving || hold) pacing.pause();
     else frame=requestAnimationFrame(draw);
     const elapsed=moving ? pacing.tick(now) : -1;
@@ -269,7 +265,9 @@ function startHorizon(host: HTMLElement, plate: HTMLImageElement) {
     if(elapsed===null) return;
     const [width,height]=horizonSize(w,h,devicePixelRatio,moving ? pacing.edge : 1284);
     const resize=canvas.width!==width || canvas.height!==height;
-    if(drawing && !resize && still && !moving) return;
+    // A keyboard clips the canvas. A rotation actually resizes it, so even
+    // a paused frame needs one redraw to keep the original aspect ratio.
+    if(drawing && !resize && ((still && !moving) || (hold && moving && !still))) return;
     if(resize){
       canvas.width=width;
       canvas.height=height;
