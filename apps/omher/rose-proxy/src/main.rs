@@ -88,6 +88,16 @@ fn headers(head: &[u8]) -> (String, String, HashMap<String, String>) {
 }
 
 fn respond(s: &mut TcpStream, status: u16, ctype: &str, body: &[u8]) -> std::io::Result<()> {
+    respond_with_cache(s, status, ctype, body, "no-store")
+}
+
+fn respond_with_cache(
+    s: &mut TcpStream,
+    status: u16,
+    ctype: &str,
+    body: &[u8],
+    cache: &'static str,
+) -> std::io::Result<()> {
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
@@ -96,7 +106,7 @@ fn respond(s: &mut TcpStream, status: u16, ctype: &str, body: &[u8]) -> std::io:
         405 => "Method Not Allowed",
         _ => "Error",
     };
-    let head = format!("HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", status, reason, ctype, body.len());
+    let head = format!("HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\nConnection: close\r\n\r\n", status, reason, ctype, body.len());
     s.write_all(head.as_bytes())?;
     s.write_all(body)?;
     Ok(())
@@ -135,6 +145,15 @@ fn handle(mut c: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
             let f = cfg.dist.join(rel);
             if f.is_file() {
                 let body = fs::read(&f)?;
+                // Only the Vite image is immutable. Phone JS/CSS aliases can be replaced in place.
+                if versioned_sky(&path)
+                    && body.starts_with(b"\x89PNG\r\n\x1a\n")
+                    && fs::symlink_metadata(&f).is_ok_and(|m| m.is_file())
+                {
+                    return respond_with_cache(
+                        &mut c, 200, "image/png", &body, "private, max-age=31536000, immutable",
+                    );
+                }
                 return respond(&mut c, 200, mime(&f), &body);
             }
         }
@@ -341,6 +360,35 @@ fn entry_pair(entry: &str) -> Option<(&str, &str)> {
           name(entry, "href=\"/assets/phone-", ".css")?))
 }
 
+fn versioned_sky(url: &str) -> bool {
+    url.strip_prefix("/assets/night-sky-")
+        .and_then(|s| s.strip_suffix(".png"))
+        .is_some_and(|hash| {
+            hash.len() == 8
+                && hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+}
+
+// Vite can repeat the same URL in several rules. Skip the hint if the selected
+// stylesheet names conflicting versions rather than guessing from disk order.
+fn sky_url(css: &str) -> Option<&str> {
+    let mut found = None;
+    for rule in css.split("url(").skip(1) {
+        let raw = rule.split_once(')')?.0.trim();
+        let url = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+            .or_else(|| raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+            .unwrap_or(raw);
+        if !url.contains("night-sky") {
+            continue;
+        }
+        if !versioned_sky(url) || found.is_some_and(|old| old != url) {
+            return None;
+        }
+        found = Some(url);
+    }
+    found
+}
+
 fn swap_assets(html: &str, dist: &Path) -> String {
     let Ok(entry) = fs::read_to_string(dist.join("phone.html")) else { return html.into() };
     let Some((js, css)) = entry_pair(&entry) else { return html.into() };
@@ -351,13 +399,82 @@ fn swap_assets(html: &str, dist: &Path) -> String {
     }) { return html.into() }
     let out = replace_attr(html, "src=\"/assets/phone-", ".js\"", &format!("src=\"/assets/phone-{js}\""));
     let out = replace_attr(&out, "href=\"/assets/phone-", ".css\"", &format!("href=\"/assets/phone-{css}\""));
-    if entry_pair(&out) == Some((js,css)) { out } else { html.into() }
+    if entry_pair(&out) != Some((js, css)) {
+        return html.into();
+    }
+    let Some(head) = out.find("<head>") else { return out };
+    if out.contains("/assets/night-sky-") {
+        return out;
+    }
+    let Ok(style) = fs::read_to_string(folder.join(format!("phone-{css}"))) else { return out };
+    let Some(url) = sky_url(&style) else { return out };
+    let image = folder.join(url.trim_start_matches("/assets/"));
+    if !fs::symlink_metadata(image).is_ok_and(|m| m.is_file() && m.len() > 0) {
+        return out;
+    }
+    let mut out = out;
+    out.insert_str(
+        head + "<head>".len(),
+        &format!(r#"<link rel="preload" as="image" href="{url}" fetchpriority="high">"#),
+    );
+    out
 }
 
 #[cfg(test)]
 mod entry_tests {
     use super::*;
     const PAGE: &str = r#"<script src="/assets/phone-A_v2.js"></script><link href="/assets/phone-X-7.css">"#;
+
+    #[test]
+    fn only_a_single_vite_image_path_qualifies() {
+        let sky = "/assets/night-sky-Az_-12X0.png";
+        assert!(versioned_sky(sky));
+        for other in [
+            "/assets/phone-Az_-12X0.js",
+            "/assets/phone-Az_-12X0.css",
+            "/assets/night-sky.png",
+            "/assets/night-sky-abc.png",
+            "/assets/night-sky-123456789.png",
+            "/assets/night-sky-Az_-12X0.png?x",
+            "/assets/night-sky-abcd/123.png",
+            "/assets/night-sky-1234567\".png",
+            "/assets/avatar-Az_-12X0.png",
+            "/rose/night-sky-Az_-12X0.png",
+        ] {
+            assert!(!versioned_sky(other), "{other}");
+        }
+        let twice = format!("url(other.png) url({sky}) url( '{sky}' )");
+        assert_eq!(sky_url(&twice), Some(sky));
+        assert_eq!(sky_url(&format!("{twice} url(/assets/night-sky-12345678.png)")), None);
+        assert_eq!(sky_url("url(/assets/night-sky.png)"), None);
+    }
+
+    #[test]
+    fn preload_follows_the_manifest_even_when_the_css_alias_is_reused() {
+        let root = env::temp_dir().join(format!(
+            "rose-sky-{}-{}", std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let assets = root.join("assets");
+        fs::create_dir_all(&assets).unwrap();
+        fs::write(root.join("phone.html"), PAGE).unwrap();
+        fs::write(assets.join("phone-A_v2.js"), "script").unwrap();
+        let original = format!("<head>{PAGE}</head>");
+        let css = assets.join("phone-X-7.css");
+        for hash in ["A1234567", "B7654321"] {
+            let file = format!("night-sky-{hash}.png");
+            let url = format!("/assets/{file}");
+            fs::write(&css, format!(r#"url("{url}") url({url})"#)).unwrap();
+            assert_eq!(swap_assets(&original, &root), original);
+            fs::write(assets.join(file), "image").unwrap();
+            let page = swap_assets(&original, &root);
+            assert!(page.starts_with(r#"<head><link rel="preload" as="image""#));
+            assert!(page.contains(&format!("href=\"{url}\"")));
+            assert_eq!(page.matches("night-sky").count(), 1);
+            assert_eq!(swap_assets(&page, &root), page);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn reads_only_an_unambiguous_pair_of_local_entry_names() {
