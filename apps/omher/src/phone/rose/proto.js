@@ -14,15 +14,14 @@ const entry=(act,icon,name,value)=>btn(act,ic(icon)+row(name)+(value?'<small>'+v
 const header=(title,extra='')=>'<header class="header"><h1>'+title+'</h1>'+extra+'</header>'
 const escName={h:'Retarded Hermes',dot:'Dot',s2:'Slave 2',s3:'Slave 3',s4:'Slave 4',r2:'Reviewer · Slave 2',r3:'Reviewer · Slave 3',r4:'Reviewer · Slave 4'}
 const tabs=[['home','chats','Chats'],['fleet','layers','Fleet'],['needs','bell','Needs you'],['settings','tune','Settings']]
-const models=[['DeepSeek V4.1 Flash 1214','DeepSeek']]
 let cache={}
 try{cache=JSON.parse(localStorage.getItem('omher-phone-1')||'{}')||{}}catch{}
 if(new URLSearchParams(location.search).has('still'))cache={}
-const state=Object.assign({language:'English',medium:'Medium',theme:'Dark',motion:true,alerts:true,approvals:true,questions:true,errors:true,finished:false,models:{},efforts:{},drafts:{},extra:[],lines:{},resolved:[],expanded:{218:true,'218-2':true},search:false},cache)
+const state=Object.assign({language:'English',medium:'Medium',theme:'Dark',motion:true,alerts:true,approvals:true,questions:true,errors:true,finished:false,drafts:{},extra:[],lines:{},resolved:[],expanded:{218:true,'218-2':true},search:false},cache)
 const save=()=>{if(sample)return;try{localStorage.setItem('omher-phone-1',JSON.stringify(state))}catch{}}
 const phone=$('#phone'),dlg=$('dialog'),page=$('#page')
 phone.insertAdjacentHTML('afterbegin',companions())
-let path='',parts=[],base='',sheet='',thread='',id='',chatKey='',homeFilter='All',q='',provider='All',modelQ='',jobFilter='All',scrolls={},file=null,toastTimer,following=true,playing=false
+let path='',parts=[],base='',sheet='',thread='',id='',chatKey='',homeFilter='All',q='',jobFilter='All',scrolls={},file=null,toastTimer,following=true,playing=false
 const sample=new URLSearchParams(location.search).has('still')
 if(sample)document.body.classList.add('still')
 // Layout and persistent preferences
@@ -235,15 +234,6 @@ function homeList(){
 // Writable destination: the Retarded Hermes chat. Other bots and fleet sessions are watch only.
 const chatThread=()=>thread
 const chatKeyOf=()=>L.threadKey(id,thread)
-const selectedModel=()=>{
- const c=L.chatOf(chatKeyOf())||L.chatOf(id)
- const name=c?.model||L.bots().find(b=>b.name===id)?.model||'DeepSeek V4.1 Flash 1214'
- return [prettyModel(name), c?.provider||'']
-}
-function prettyModel(m){
- if(/1214/.test(m))return 'DeepSeek V4.1 Flash 1214'
- return m||'DeepSeek V4.1 Flash 1214'
-}
 const group=(inner,cls='')=>'<div class="message '+cls+'">'+inner+'</div>'
 function reply(text,name,time,liveId=null){
  if(base==='chat'){
@@ -328,7 +318,7 @@ function drawer(){
   command('sheet:usage','usage','Usage'),
   command('goto:settings','tune','Settings'),
   title('Conversation'),
-  command('sheet:model','stars',selectedModel()[0]),
+  command('sheet:model','stars','Model & reasoning'),
   command('sheet:work','activity','Work log'),
  ].join('')
 }
@@ -643,19 +633,86 @@ function settings(){
  '<p class="footnote">Profiles are saved on NUC 1 through OMH. SOUL.md is never changed here.</p></div>'
 }
 // Bottom sheets use the native modal dialog focus boundary.
-function options(list,on){return list.map(v=>'<option'+(v===on?' selected':'')+'>'+v+'</option>').join('')}
-function modelRows(){
- const list=models.map(([name,group],k)=>{
-  if(provider!=='All'&&group!==provider||!(name+' '+group).toLowerCase().includes(modelQ.toLowerCase()))return ''
-  const on=selectedModel()===models[k]
-  const icon=group==='DeepSeek'?Art.model:ic(group==='OpenAI'?'dot':group==='Gemini'?'stars':'star')
-  return btn('model:'+k,icon+row(name)+(on?ic('check'):''),'choice'+(on?' on':'')).replace('<button','<button aria-pressed="'+on+'"')
- }).join('')
- return list||'<div class="empty">No models found.<br>'+btn('resetSearch','Clear filters','outline')+'</div>'
+// The bot owns the catalog. Each thread owns its active route and its supported levels.
+function modelRoute(store,bot,session,key){
+ const data=store.getState()
+ const options=data.models?.[bot]
+ const chat=data.chats[key]
+ const main=session?null:options?.current
+ const model=chat?.model||main?.model||''
+ const provider=chat?.provider||main?.provider||''
+ const same=options?.current?.model===model&&options?.current?.provider===provider
+ const reasoning=chat?.reasoning||main?.reasoning||''
+ const wire=chat?.reasoning?chat.reasoningWire:main?.reasoning_wire
+ const levels=(session?chat?.reasoningLevels:options?.reasoning_levels)??(same?options?.reasoning_levels:undefined)??[]
+ const choices=(options?.providers||[]).flatMap(group=>(group.models||[]).map(value=>({model:value,provider:group.slug,name:group.name})))
+ return {chat,options,model,provider,reasoning,wire,levels,choices}
 }
-function modelChooser(){
- return search('modelQ',modelQ,'Search models')+'<div class="line options"><select class="select grow" id="provider" aria-label="Provider">'+options(['All providers','DeepSeek','OpenAI','Claude','Gemini'],provider)+'</select>'+
- btn('resetModel','Reset','rose')+'</div><div class="models">'+modelRows()+'</div>'
+async function saveModelChoice(store,bot,session,key,change){
+ if(session)await store.actions.threadSetModel(bot,session,change)
+ else await store.actions.setModel(change,bot)
+ const result=modelRoute(store,bot,session,key)
+ if(result.chat?.modelDecision?.status==='deferred')return 'Queued by Hermes. Reopen after this turn to check the active route.'
+ if(change.model&&(result.model!==change.model||result.provider!==change.provider)||
+    change.reasoning&&result.reasoning!==change.reasoning)return 'Hermes did not confirm the change. Check the current values or try again.'
+ return 'Updated for this conversation.'
+}
+async function modelSheet(){
+ const bot=id,session=chatThread(),key=chatKeyOf(),store=L.store
+ const read=()=>modelRoute(store,bot,session,key)
+ const previous=read().options
+ const closeIfStale=()=>base!=='chat'||id!==bot||chatThread()!==session||sheet!=='model'||!target.isConnected
+ sheetFrame('Model & reasoning','<div id="picker" aria-live="polite">Loading supported choices…</div>')
+ const target=$('#picker')
+ const retry=message=>{target.innerHTML='<p role="status">'+E(message)+'</p>'+btn('reloadModel',ic('refresh')+'Refresh','choice')}
+ try{
+  await store.actions.loadModels(bot)
+  if(closeIfStale())return
+  if(!read().options||read().options===previous)return retry('The model list could not be refreshed.')
+  paint()
+ }catch{if(!closeIfStale())retry('The model list is unavailable. Check the connection.')}
+ function paint(feedback=''){
+  const route=read()
+  const {chat,model,provider,reasoning,wire,levels,choices}=route
+  if(!chat?.loaded||chat.openError||store.getState().conn!=='open'||!L.writable(bot))return retry('Open a connected conversation to choose its model.')
+  const selected=choices.findIndex(item=>item.model===model&&item.provider===provider)
+  const option=(index,label,current)=>'<option value="'+index+'"'+(current?' selected':'')+'>'+E(label)+'</option>'
+  const modelList=choices.map((item,index)=>option(index,item.model+' · '+(item.name||item.provider),selected===index)).join('')
+  const levelList=levels.map((level,index)=>option(index,level,reasoning===level)).join('')
+  const block=(label,id,options,enabled)=>'<label class="choice" style="display:grid;grid-template-columns:1fr;gap:8px">'+label+'<select style="width:100%;min-width:0" class="select" id="'+id+'"'+(enabled?'':' disabled')+'>'+options+'</select></label>'
+  const current=[model,provider,reasoning,wire&&wire!==reasoning?'sent as '+wire:''].filter(Boolean).map(E).join(' · ')
+  target.innerHTML='<p class="muted">'+(session?'This thread':'Default chat')+'</p><p style="overflow-wrap:anywhere">'+(current||'No route reported')+'</p>'+
+    block('Model','routeModel',(selected<0?option(-1,model||'No model reported',true):'')+modelList,choices.length>0)+
+    block('Reasoning','routeEffort',(!levels.includes(reasoning)?option(-1,reasoning||'No level reported',true):'')+levelList,levels.length>0)+
+    '<p class="muted" role="status" id="routeStatus"></p><div class="actionsRow">'+btn('reloadModel','Refresh','actionBtn')+'<button class="primary" id="routeApply" disabled>Apply</button></div>'
+  const models=$('#routeModel'),effort=$('#routeEffort'),apply=$('#routeApply'),status=$('#routeStatus')
+  const modelChanged=()=>Number(models.value)!==selected&&!!choices[Number(models.value)]
+  const levelChanged=()=>levels[Number(effort.value)]&&levels[Number(effort.value)]!==reasoning
+  const update=()=>{
+   effort.disabled=!levels.length||modelChanged()
+   apply.disabled=!modelChanged()&&!levelChanged()
+   status.textContent=modelChanged()?'Apply the model first to check its reasoning levels.':
+    !levels.length?'No adjustable reasoning levels reported for this route.':''
+  }
+  models.onchange=effort.onchange=update
+  update()
+  if(feedback)status.textContent=feedback
+  apply.onclick=async()=>{
+   if(closeIfStale()||apply.disabled||!L.writable(bot))return
+   const latest=read()
+   if(store.getState().conn!=='open'||latest.chat?.sessionId!==chat.sessionId||latest.model!==model||
+      latest.provider!==provider||latest.reasoning!==reasoning||latest.options!==route.options)return retry('The conversation changed. Refresh before applying.')
+   const next=choices[Number(models.value)]
+   const change=modelChanged()?{model:next.model,provider:next.provider}:{reasoning:levels[Number(effort.value)]}
+   if(!change.model&&!change.reasoning)return
+   for(const elem of target.querySelectorAll('select,button'))elem.disabled=true
+   status.textContent='Waiting for Hermes…'
+   try{
+    const message=await saveModelChoice(store,bot,session,key,change)
+    if(!closeIfStale())paint(message)
+   }catch{if(!closeIfStale())retry('Could not verify this change. Refresh to check the active route.')}
+  }
+ }
 }
 function logLine(k,name,command,out,fail=false){
  return '<details class="step" id="step'+k+'" '+(fail?'open':'')+'><summary>'+ (fail?'<span class="bad">'+ic('alert')+'</span>':'<span class="green">'+ic('check')+'</span>')+'<small>'+String(k).padStart(2,'0')+'</small>'+row(name)+ic('down')+'</summary><code>'+E(command)+'\n<span class="'+(fail?'bad':'green')+'">'+E(out)+'</span></code></details>'
@@ -679,7 +736,7 @@ function profilePage(){
  title('Title')+rows('<label class="item"><span class="grow">Bot title</span><input id="pfTitle" maxlength="64" value="'+E(d.title??b.title??'')+'" aria-label="Bot title"></label>')+
  title('Description')+rows('<label class="item" style="align-items:flex-start"><textarea id="pfDesc" rows="4" maxlength="500" aria-label="Description" style="width:100%;background:transparent;border:0;color:inherit;font:inherit">'+E(desc)+'</textarea></label>')+
  title('Avatar')+rows(btn('pfpick','Choose picture','item')+btn('pfclear','Use built-in face','item'))+
- '<p class="footnote">Saved through OMH profile settings on NUC 1. A backup is kept before each save. SOUL.md is not changed. Model stays DeepSeek V4.1 Flash 1214.</p>'+
+ '<p class="footnote">Saved through OMH profile settings on NUC 1. A backup is kept before each save. SOUL.md is not changed. Profile edits leave the active model alone.</p>'+
  '<div class="actionsRow">'+btn('pfsave','Save profile','primary')+'</div></div>'
 }
 const profileDraft={}
@@ -693,8 +750,7 @@ function showSheet(){
  if(['model','attach','voice','drawer','usage','message'].includes(sheet)&&base!=='chat'&&!(base==='watch'&&sheet==='message'))return dismiss()
  const f=sheetFrame
  switch(sheet){
-  case 'model':
-   return f('Choose model',modelChooser(),'<div class="line reason">'+row('Reasoning')+'<select aria-label="Reasoning" class="select" id="effort">'+options(['None','Minimal','Low','Medium','High','Extra high','Max'],state.efforts[chatKey]||'Low')+'</select></div>')
+  case 'model':return void modelSheet()
   case 'drawer':
    return f('Menu',drawer())
   case 'usage':return usageSheet()
@@ -742,7 +798,7 @@ function act(action,el){
    break
   }
   case 'goto':go(v,!!sheet);break
-  case 'sheet':if(v==='model'){modelQ='';provider='All'}show(v);break
+  case 'sheet':show(v);break
   case 'dismiss':dismiss();break
   case 'find':q='';state.search=!state.search;render();$('#search')?.focus();break
   case 'clear':homeFilter='All';q='';render();break
@@ -760,9 +816,7 @@ function act(action,el){
    state[v]=!state[v];save();syncSettings();el.setAttribute('aria-checked',state[v]);break
   case 'set':state[sheet]=v;save();syncSettings();dismiss();break
   case 'keyboard':dismiss();$('#input')?.focus();break
-  case 'model':state.models[chatKey]=+v;save();dismiss();break
-  case 'resetModel':delete state.models[chatKey];delete state.efforts[chatKey];save();provider='All';modelQ='';showSheet();break
-  case 'resetSearch':provider='All';modelQ='';showSheet();break
+  case 'reloadModel':if(sheet==='model')void modelSheet();break
   case 'copy':case 'listen':{
    const body=el.closest('.message').querySelector('.body')
    if(name==='copy'){
@@ -836,12 +890,9 @@ document.addEventListener('input',e=>{
  const field=e.target
  if(field.id==='input'){state.drafts[chatKey]=field.value;save();fit();if(following)toEnd()}
  if(field.id==='search'){q=field.value.trim();$('#results').innerHTML=homeList()}
- if(field.id==='modelQ'){modelQ=field.value.trim();$('.models').innerHTML=modelRows()}
 })
 document.addEventListener('change',e=>{
  const {id,value,files}=e.target
- if(id==='provider'){provider=value==='All providers'?'All':value;$('.models').innerHTML=modelRows()}
- if(id==='effort'){state.efforts[chatKey]=value;save()}
  if(id==='upload'&&files?.length&&e.target.dataset.profile){const f=files[0];const r=new FileReader();r.onload=()=>{profileDraft[window.__pf||id]={...(profileDraft[window.__pf||id]||{}),avatar:String(r.result)};toast('Picture selected. Save to apply.')};r.readAsDataURL(f);e.target.dataset.profile=''}
  else if(id==='upload'&&files?.length&&base==='chat'){file=files[0];fileName=files[0].name;dismiss()}
 })
@@ -863,7 +914,7 @@ window.roseRender=()=>{
   else {stream.scrollTop=pos;checkFollow()}
   return
  }
- if(['search','pfName','pfDesc','pfTitle','modelQ'].includes(active?.id))return
+ if(['search','pfName','pfDesc','pfTitle'].includes(active?.id))return
  render()
 }
 window.addEventListener('hashchange',render)

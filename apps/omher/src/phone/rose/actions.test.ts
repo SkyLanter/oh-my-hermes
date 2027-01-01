@@ -147,3 +147,34 @@ it("accepts only the confirmed personal thread", () => {
   expect(allowed("default", "local-pin")).toBe(false);
   expect(source).not.toMatch(/\.newThread\(|sheet:threads|goto:chat\/h\//);
 });
+
+function modelFixture(){
+  const options={current:{provider:"default-provider",model:"default-model"},reasoning_levels:["medium"],providers:[
+    {name:"Native",slug:"native",models:["example"]},
+  ]};
+  const chat={model:"example",provider:"native",reasoning:"low",reasoningLevels:["low","high"]};
+  const actions={setModel:vi.fn(),threadSetModel:vi.fn()};
+  const store={actions,getState:()=>({models:{default:options},chats:{pin:chat}})};
+  const text=source.slice(source.indexOf("function modelRoute"),source.indexOf("async function modelSheet"));
+  const helpers=runInNewContext(text+"\n({modelRoute,saveModelChoice})");
+  return {store,actions,helpers};
+}
+
+it("uses the thread route, never another chat's levels or an invented list",()=>{
+  const {store,helpers}=modelFixture();
+  const model=helpers.modelRoute(store,"default","pin","pin");
+  expect(model.levels).toEqual(["low","high"]);
+  expect(model.model).toBe("example");
+  expect(model.choices).toEqual([{name:"Native",provider:"native",model:"example"}]);
+  const missing=helpers.modelRoute(store,"default","missing","missing");
+  expect(missing.model).toBe("");
+  expect(missing.levels).toEqual([]);
+});
+
+it("uses only the requested thread and reports an unconfirmed native change",async()=>{
+  const {store,actions,helpers}=modelFixture();
+  const status=await helpers.saveModelChoice(store,"default","pin","pin",{reasoning:"high"});
+  expect(actions.threadSetModel).toHaveBeenCalledWith("default","pin",{reasoning:"high"});
+  expect(actions.setModel).not.toHaveBeenCalled();
+  expect(status).toContain("did not confirm");
+});
