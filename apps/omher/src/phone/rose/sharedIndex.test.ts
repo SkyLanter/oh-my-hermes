@@ -3,6 +3,16 @@ import { sharedIndex } from "./sharedIndex";
 
 const pin = "local-" + "b".repeat(64);
 const missing = () => new Response(null, { status: 404 });
+it("keeps the origin on the WebKit POST without sending a page path", async () => {
+  const request = vi.fn().mockResolvedValueOnce(Response.json(0));
+  expect(await sharedIndex([pin], request)).toBe(0);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith("/rose/shared-thread", {
+    method: "POST", credentials: "same-origin", mode: "same-origin",
+    redirect: "error", cache: "no-store", referrerPolicy: "strict-origin",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify([pin]),
+  });
+});
 it("resolves the authenticated local ID on the legacy Rust host", async () => {
   const request = vi.fn().mockResolvedValueOnce(missing()).mockResolvedValueOnce(Response.json(true));
   expect(await sharedIndex([pin], request)).toBe(0);

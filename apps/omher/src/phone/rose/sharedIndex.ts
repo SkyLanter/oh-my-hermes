@@ -8,6 +8,9 @@ export async function sharedIndex(ids: string[], request = fetch): Promise<numbe
   if (!ids.length || ids.length > 128) return null;
   const response = await request("/rose/shared-thread", {
     ...privateRequest, method: "POST",
+    // WebKit can send Origin: null with no-referrer on a POST. Keep the
+    // origin for the host check without disclosing the page path or query.
+    referrerPolicy: "strict-origin",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(ids),
   });
