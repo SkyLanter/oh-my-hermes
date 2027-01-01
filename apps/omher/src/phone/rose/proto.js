@@ -76,6 +76,7 @@ function sharedRoute(bot,session){
  return bot==='default'&&!!L.pinnedId&&session===L.pinnedId&&session!=='main'
 }
 function render(){
+ if(voiceRun&&voiceRun.hash!==location.hash)cancelVoice()
  launchShared()
  const prior=path
  const [target,args='']=location.hash.replace(/^#\/?/,'').split('?')
@@ -292,7 +293,7 @@ function composer(){
  return '<form class="compose">'+clip+
   btn('sheet:attach',ic('plus'),'','Attach')+
   '<textarea rows="1" maxlength="4000" id="input" autocomplete="off" aria-label="Message '+E(L.name(id))+'" placeholder="Message Hermes">'+E(draftText)+'</textarea>'+
-  btn('sheet:voice',ic('mic'),'','Keyboard dictation help')+
+  btn('sheet:voice',ic('mic'),'','Dictate a message')+
   btn('send',ic('send'),'send','Send message')+'</form>'
 }
 function fit(){
@@ -322,7 +323,7 @@ function drawer(){
   command('sheet:history','search','Find in chat'),
   command('sheet:work','activity','Work log'),
   command('sheet:attach','file','Files & photos'),
-  command('sheet:voice','mic','Keyboard dictation'),
+  command('sheet:voice','mic','Dictation'),
   title('Tools'),
   command('sheet:skills','bolt','Skills'),
   command('sheet:commands','terminal','Commands'),
@@ -455,6 +456,7 @@ function chat(){
 function checkFollow(){const s=$('.stream');if(!s)return;const distance=s.scrollHeight-s.scrollTop-s.clientHeight;following=distance<($('#jump').hidden?46:12);$('#jump').hidden=following}
 function toEnd(){const s=$('.stream');if(s){$('#jump').hidden=true;s.scrollTop=s.scrollHeight;following=true}}
 function send(){
+ if(voiceRun)return
  const msg=$('#input')?.value.trim()||''
  if(!msg&&!file)return
  if(!sharedRoute(id,thread)||!L.writable(id)||base!=='chat')return
@@ -848,6 +850,118 @@ async function nativeSheet(label){
   })
  }catch{host.textContent='Phone preferences unavailable. Close and retry after reconnecting.'}
 }
+// Dictation stays on this device. Never let an unsupported browser silently
+// choose its network recognizer or install a language pack.
+let voiceRun=null,voiceCaret=null
+function localSpeech(){
+ if(!window.isSecureContext)return null
+ const Speech=window.SpeechRecognition||window.webkitSpeechRecognition
+ return Speech?.prototype&&'processLocally' in Speech.prototype?Speech:null
+}
+function keyboardVoice(){
+ if(sheet)dismiss()
+ $('#input')?.focus()
+ toast('Tap the microphone on your keyboard to dictate.')
+}
+function openVoice(){
+ const input=$('#input')
+ if(!input||!sharedRoute(id,thread)||base!=='chat')return
+ if(!localSpeech())return keyboardVoice()
+ voiceCaret={key:chatKey,at:input.selectionEnd}
+ show('voice')
+}
+function cancelVoice(){
+ const run=voiceRun
+ if(!run)return
+ voiceRun=null
+ clearTimeout(run.timer)
+ try{run.speech.abort()}catch{}
+}
+function leaveVoice(){
+ if(!voiceRun)return
+ cancelVoice()
+ if(sheet==='voice'&&dlg.open)dismiss()
+}
+function voiceCurrent(run){
+ return voiceRun===run&&run.hash===location.hash&&run.key===chatKey&&
+  sheet==='voice'&&dlg.open&&!document.hidden&&document.hasFocus()&&
+  sharedRoute(id,thread)&&L.writable(id)&&!!$('#input')
+}
+function voiceFailed(run){
+ if(run!==voiceRun)return
+ const here=voiceCurrent(run)
+ cancelVoice()
+ if(here)keyboardVoice()
+}
+function finishVoice(run){
+ if(run!==voiceRun)return
+ if(!voiceCurrent(run))return cancelVoice()
+ clearTimeout(run.timer)
+ voiceRun=null
+ const words=run.words.trim()
+ if(!words)return keyboardVoice()
+ const draft=state.drafts[run.key]??''
+ dismiss()
+ const input=$('#input')
+ if(!input||draft!==run.text||input.value!==draft)return toast('Draft changed. Dictate again.')
+ const before=draft.slice(0,run.at),after=draft.slice(run.at)
+ const addition=(/\S$/.test(before)?' ':'')+words+(/^\S/.test(after)?' ':'')
+ if(draft.length+addition.length>input.maxLength)return toast('Not enough space. Shorten the draft first.')
+ input.setRangeText(addition,run.at,run.at,'end')
+ input.dispatchEvent(new Event('input',{bubbles:true}))
+ input.focus()
+}
+function stopVoice(){
+ const run=voiceRun
+ if(!run||run.stopping)return
+ run.stopping=true
+ clearTimeout(run.timer)
+ run.timer=setTimeout(()=>voiceFailed(run),5000)
+ sheetFrame('Finishing dictation','<p role="status">Preparing your draft…</p>',btn('dismiss','Cancel','outline'))
+ try{run.speech.stop()}catch{voiceFailed(run)}
+}
+function startVoice(){
+ if(voiceRun||sheet!=='voice'||!dlg.open||base!=='chat'||document.hidden||!document.hasFocus()||
+    !sharedRoute(id,thread)||!L.writable(id))return
+ const input=$('#input'),Speech=localSpeech()
+ if(!input||!Speech)return keyboardVoice()
+ if(playing){window.speechSynthesis?.cancel();playing=false}
+ let speech
+ try{
+  speech=new Speech()
+  speech.processLocally=true
+  if(speech.processLocally!==true)return keyboardVoice()
+  speech.continuous=false
+  speech.interimResults=false
+  speech.lang=navigator.language
+ }catch{return keyboardVoice()}
+ const text=input.value
+ const at=voiceCaret?.key===chatKey?Math.min(voiceCaret.at,text.length):text.length
+ voiceCaret=null
+ const run={speech,key:chatKey,hash:location.hash,text,at,words:''}
+ voiceRun=run
+ const controls=btn('stopVoice','Stop','primary')+btn('dismiss','Cancel','outline')
+ sheetFrame('Dictation','<p id="voiceStatus" role="status">Starting microphone…</p>',controls)
+ speech.onstart=()=>{
+  // A browser permission prompt can outlive the sheet that requested it.
+  if(run!==voiceRun||run.stopping){try{speech.abort()}catch{};return}
+  if(!voiceCurrent(run))return cancelVoice()
+  $('#voiceStatus').textContent='Listening…'
+ }
+ speech.onresult=e=>{
+  if(run!==voiceRun)return
+  if(!voiceCurrent(run))return cancelVoice()
+  run.words=Array.from(e.results).filter(row=>row.isFinal).map(row=>row[0].transcript).join(' ')
+ }
+ speech.onend=()=>finishVoice(run)
+ speech.onerror=speech.onnomatch=()=>voiceFailed(run)
+ run.timer=setTimeout(stopVoice,60000)
+ try{speech.start()}catch{voiceFailed(run)}
+}
+window.addEventListener('blur',leaveVoice)
+window.addEventListener('pagehide',leaveVoice)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)leaveVoice()})
+dlg.addEventListener('close',()=>{if(!dlg.open)cancelVoice()})
 function showSheet(){
  if(['model','attach','voice','drawer','usage','history','skills','commands','plugins','message'].includes(sheet)&&base!=='chat'&&!(base==='watch'&&sheet==='message'))return dismiss()
  const f=sheetFrame
@@ -864,9 +978,9 @@ function showSheet(){
    const details='<h3>'+E(issue.name)+'</h3><p>'+E(issue.body)+'</p><p class="muted">Respond in the original session on Desktop.</p>'
    return f(E(issue.kind),details,btn('dismiss','Done','primary'))
   }
-  case 'voice':
+  case 'voice':return localSpeech()?f('Dictate a message','<p>Your browser turns speech into text on this device. Review your draft before sending.</p>',btn('startVoice','Start dictation','primary')+btn('keyboard','Use keyboard','outline')):keyboardVoice()
   case 'defaultVoice':
-   return f('Keyboard dictation','<p>Tap the microphone on your phone keyboard to dictate. Check the text before you send it. To hear a reply, tap the speaker below it.</p>',sheet==='voice'?btn('keyboard','Open keyboard','primary'):btn('dismiss','Done','primary'))
+   return f('Dictation','<p>Use the chat microphone for on-device dictation when available. You can also use your keyboard microphone. Check the draft before sending.</p>',btn('dismiss','Done','primary'))
   case 'attach':if(L.remoteOnly?.())return f('Files & photos','<p>This connection does not accept attachments from the phone.</p>');return f('Attach',choose('pick:photo','photo','Photo library')+choose('pick:camera','camera','Take a photo')+choose('pick:file','file','Browse files')+'')
   case 'work':return f('Work log',workLog())
   case 'message':return f('Message actions',choose('sheet:work','activity','Open work log'))
@@ -901,7 +1015,9 @@ function act(action,el){
    break
   }
   case 'goto':go(v,!!sheet);break
-  case 'sheet':show(v);break
+  case 'sheet':if(v==='voice')openVoice();else show(v);break
+  case 'startVoice':startVoice();break
+  case 'stopVoice':stopVoice();break
   case 'dismiss':dismiss();break
   case 'draftUsage':draftShortcut('/usage',true);break
   case 'find':q='';state.search=!state.search;render();$('#search')?.focus();break
@@ -990,6 +1106,7 @@ function act(action,el){
 }
 document.addEventListener('click',e=>{
  const b=e.target.closest('[data-act]')
+ if(b?.dataset.act==='startVoice'&&!e.isTrusted)return
  if(b){e.preventDefault();act(b.dataset.act,b)}
  else if(e.target===dlg)dismiss()
 })
