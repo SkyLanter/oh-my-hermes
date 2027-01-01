@@ -1,6 +1,8 @@
 /* Local, stroke-based substitutes for the desktop shell's icon and bot helpers. */
 const Art = (() => {
   const paths = {
+    menu: 'M3 7h18M3 16h12',
+    compose: 'M12 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-6M18 3l3 3-10 10-4 1 1-4Z',
     send: 'M12 20V4m-7 7 7-7 7 7',
     mic:'<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-3 0h6"/>',
     voice:'M3 10v4m4-9v14m5-17v20m5-15v10m4-8v6',
