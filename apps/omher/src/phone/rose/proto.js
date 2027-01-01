@@ -31,9 +31,24 @@ function syncSettings(){
  document.documentElement.style.setProperty('--size',({Medium:16,Large:18,Small:15}[state.medium]||16)+'px')
  document.body.classList.toggle('paused',document.hidden||!state.motion)
 }
+let layoutWidth=0,restHeight=0,keyboard=false
 function viewport(){
  const v=window.visualViewport
  if(!v||v.scale!==1)return
+ // iOS shrinks and pans the visual viewport while the keyboard animates.
+ // Move the chat with it, but clip the last full-height sky instead of
+ // squeezing its paused canvas. A real width change starts a new layout.
+ const editing=document.activeElement?.matches('textarea,input,[contenteditable="true"]')
+ const width=Math.round(v.width)
+ if(width!==layoutWidth){
+  layoutWidth=width
+  restHeight=editing?Math.max(v.height,document.documentElement.clientHeight):v.height
+ }
+ const covered=restHeight-v.height
+ keyboard=covered>1&&(editing||keyboard&&covered>60)
+ if(!keyboard)restHeight=v.height
+ phone.style.setProperty('--covered',Math.max(0,restHeight-v.height)+'px')
+ phone.toggleAttribute('data-keyboard',keyboard)
  document.documentElement.style.setProperty('--height',v.height+'px')
  // A translated ancestor also composites the title. Position the page and
  // the top-layer dialog separately and keep their offset on whole pixels.
@@ -42,6 +57,8 @@ function viewport(){
 }
 window.visualViewport?.addEventListener('resize',viewport)
 window.visualViewport?.addEventListener('scroll',viewport)
+window.addEventListener('resize',viewport)
+for(const event of ['focusin','focusout'])phone.addEventListener(event,()=>requestAnimationFrame(viewport))
 window.addEventListener('pageshow',viewport)
 document.addEventListener('visibilitychange',syncSettings)
 // Hash routes work from both a local file and a static server.
