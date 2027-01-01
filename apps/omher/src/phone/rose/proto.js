@@ -31,40 +31,55 @@ function syncSettings(){
  document.documentElement.style.setProperty('--size',({Medium:16,Large:18,Small:15}[state.medium]||16)+'px')
  document.body.classList.toggle('paused',document.hidden||!state.motion)
 }
-let layoutWidth=0,restHeight=0,keyboard=false,settleViewport
+let layoutWidth=0,restHeight=0,keyboard=false,settleViewport,suspended=false
 function viewport(){
  const v=window.visualViewport
  if(!v||v.scale!==1)return
  // iOS shrinks and pans the visual viewport while the keyboard animates.
  // Move the chat with it, but clip the last full-height sky instead of
- // squeezing its paused canvas. A real width change starts a new layout.
+ // squeezing the movie. A real width change starts a new layout.
  const editing=document.activeElement?.matches('textarea,input,[contenteditable="true"]')
  const width=Math.round(v.width)
+ // In the iOS app switcher the viewport can lose exactly the status-bar
+ // inset, even with a focused field and no keyboard. Only a full-width
+ // installed app may recover that inset from the screen dimensions.
+ const app=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches
+ let frame=app?Math.max(innerHeight,document.documentElement.clientHeight,v.height):v.height
+ const top=app&&v.height<Math.max(frame,screen.height)?parseFloat(getComputedStyle(page).paddingTop):0
+ if(app&&top>0&&screen.width===width&&Math.abs(screen.height-frame-top)<=1)frame=screen.height
+ const statusOnly=top>0&&Math.abs(frame-v.height-top)<=1
  if(width!==layoutWidth){
   layoutWidth=width
-  restHeight=editing?Math.max(v.height,document.documentElement.clientHeight):v.height
+  keyboard=false
+  restHeight=editing?Math.max(frame,document.documentElement.clientHeight):frame
  }
  const covered=restHeight-v.height
- keyboard=covered>1&&(editing||keyboard)
+ keyboard=!statusOnly&&covered>1&&(editing||keyboard)
  // Blur can precede the last resize frames. Let them finish before
  // accepting a small residual change from Safari's own toolbar.
  clearTimeout(settleViewport)
  if(keyboard&&!editing&&covered<96)settleViewport=setTimeout(()=>{keyboard=false;viewport()},300)
- if(!keyboard)restHeight=v.height
- phone.style.setProperty('--covered',Math.max(0,restHeight-v.height)+'px')
- phone.toggleAttribute('data-keyboard',keyboard)
- document.documentElement.style.setProperty('--height',v.height+'px')
+ if(!keyboard)restHeight=frame
+ // Safari tabs must still respect the space occupied by browser controls.
+ const snapshot=app&&(document.hidden||suspended)
+ const typing=keyboard&&!snapshot
+ const full=Math.max(restHeight,frame)
+ const height=app&&!typing?full:v.height
+ phone.style.setProperty('--covered',Math.max(0,full-height)+'px')
+ phone.toggleAttribute('data-keyboard',typing)
+ document.documentElement.style.setProperty('--height',height+'px')
  // A translated ancestor also composites the title. Position the page and
  // the top-layer dialog separately and keep their offset on whole pixels.
- document.documentElement.style.setProperty('--offset',Math.round(v.offsetTop)+'px')
+ document.documentElement.style.setProperty('--offset',(app&&!typing?0:Math.round(v.offsetTop))+'px')
  if(following&&$('.stream'))toEnd()
 }
 window.visualViewport?.addEventListener('resize',viewport)
 window.visualViewport?.addEventListener('scroll',viewport)
 window.addEventListener('resize',viewport)
 for(const event of ['focusin','focusout'])phone.addEventListener(event,()=>requestAnimationFrame(viewport))
-window.addEventListener('pageshow',viewport)
-document.addEventListener('visibilitychange',syncSettings)
+window.addEventListener('pagehide',()=>{suspended=true;viewport()})
+window.addEventListener('pageshow',()=>{suspended=false;viewport()})
+document.addEventListener('visibilitychange',()=>{syncSettings();viewport()})
 // Hash routes work from both a local file and a static server.
 function go(s,replace=false){
  if(replace){history.replaceState(null,'','#/'+s);render()}
