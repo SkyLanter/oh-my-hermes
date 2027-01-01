@@ -174,10 +174,83 @@ function search(k,val,placeholder){
  return '<label class="search">'+ic('search')+'<input type="search" id="'+k+'" aria-label="'+placeholder+'" value="'+E(val)+'" placeholder="'+placeholder+'"></label>'
 }
 // Chats and machine-scoped reviewer links. Live data from ROSE.
+// The approved phone face stays local to this classic script. Share one image
+// across message rows instead of copying the picture into every message.
+const eclipsePicture='data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+<defs>
+ <linearGradient id="silver" x1="0" y1=".3" x2=".99" y2=".78">
+ <stop stop-color="#fafdff"/><stop offset=".13" stop-color="#647089"/><stop offset=".26" stop-color="white"/><stop offset=".44" stop-color="#97acc8"/><stop offset=".68" stop-color="white"/><stop offset=".77" stop-color="#a8b6d4"/><stop offset="1" stop-color="#fafdff"/></linearGradient>
+ <linearGradient id="gleam" x1=".09" y1="1" x2=".72" y2="0">
+ <stop stop-color="#060a1b"/><stop offset=".18" stop-color="#778cad"/><stop offset=".39" stop-color="#f8fcff"/><stop offset=".52" stop-color="#b9d7ee"/><stop offset=".64" stop-color="#596784"/><stop offset=".79" stop-color="#b6cdeb"/><stop offset=".93" stop-color="#fff"/></linearGradient>
+ <radialGradient id="rim"><stop offset=".3" stop-color="#020306"/><stop offset=".55" stop-color="#0d1119"/><stop offset=".61" stop-color="#52617d"/><stop offset=".65" stop-color="white"/><stop offset=".77" stop-color="#7a9dcf" stop-opacity=".28"/><stop offset="1" stop-color="#6b8bde" stop-opacity="0"/></radialGradient>
+ <radialGradient id="flare"><stop stop-color="white"/><stop offset=".15" stop-color="#d8edff"/><stop offset=".39" stop-color="#8fc3ff" stop-opacity=".68"/><stop offset="1" stop-color="#88b2ff" stop-opacity="0"/></radialGradient>
+ <filter id="bloom" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="4.2"/></filter>
+ <path id="star" d="M0-22C1-6 3-2 16 0C3 2 1 6 0 22C-1 6-3 2-16 0C-3-2-1-6 0-22" fill="#fff"/>
+ <g id="orb">
+ <circle cx="128" cy="128" r="99" fill="url(#rim)"/>
+ <ellipse cx="128" cy="128" rx="124" ry="27" stroke="url(#silver)" stroke-width="4"/>
+ <path d="M8 129Q17 106 120 104Q222 102 249 126Q180 109 8 129Z" fill="url(#silver)"/>
+ <path d="M48 119C49 72 87 44 130 47Q74 52 48 119M124 205Q202 206 205 121Q213 210 124 205" fill="#c7dfff"/>
+ <circle cx="128" cy="128" r="66" fill="#020305" stroke="url(#gleam)" stroke-width="12"/>
+ <circle cx="128" cy="128" r="58" fill="#010104" stroke="url(#silver)" stroke-width="2"/>
+ <path d="M63 129A65 65 0 0 1 193 129C177 44 90 50 63 129Z" fill="#fafdff"/>
+ <path d="M81 109Q94 85 120 81Q95 82 81 109" fill="#7786ab"/>
+ <path d="M4 125C11 166 231 163 252 126C236 176 17 181 4 125Z" fill="#111827"/>
+ <path d="M4 125C24 151 209 151 252 126C217 173 20 171 4 125Z" fill="url(#gleam)"/>
+ <path d="M5 127C37 158 226 154 251 126C237 171 15 169 5 127" fill="url(#silver)"/>
+ <path d="M25 138C75 160 214 150 246 131Q222 152 132 154Q50 154 25 138Z" fill="#fff"/>
+ <path d="M8 132C25 176 232 182 250 133C228 190 15 176 8 132" fill="#d7eaff"/>
+ <path d="M14 130C51 145 84 137 126 143S177 145 243 129C145 166 121 141 65 145Q30 144 14 130Z" fill="#e9f7ff" opacity=".85"/>
+ <path d="M42 127C50 75 86 51 128 49Q163 48 182 73Q159 59 125 61Q66 59 42 127" fill="url(#silver)" opacity=".95"/>
+ <path d="M40 121Q63 49 130 45Q69 44 40 121M132 45Q197 51 198 123Q201 46 132 45M45 163Q125 210 200 156Q142 222 45 163Z" fill="url(#silver)"/>
+ <path d="M34 130Q80 125 96 96Q74 135 34 130M177 93Q200 119 235 121Q195 123 177 93" fill="white" opacity=".7"/>
+ <path d="M28 153Q55 172 125 173Q52 176 28 153Z" fill="#fbfcff"/>
+ </g>
+</defs>
+<g transform="rotate(-24 128 128)">
+ <use href="#orb" filter="url(#bloom)" opacity=".66"/>
+ <use href="#orb"/>
+</g>
+<circle cx="191" cy="126" r="37" fill="url(#flare)"/>
+<use href="#star" transform="translate(191 126)scale(1.15)"/>
+<circle cx="77" cy="89" r="17" fill="url(#flare)"/>
+<use href="#star" transform="translate(77 89)scale(.58)"/>
+<use href="#star" transform="translate(189 53)scale(.94)"/>
+<use href="#star" transform="translate(69 202)scale(.95)"/>
+<use href="#star" transform="translate(42 100)scale(.57)"/>
+<use href="#star" transform="translate(199 181)scale(.61)"/>
+<use href="#star" transform="translate(117 42)scale(.45)"/>
+<circle cx="101" cy="38" r="1.9" fill="white"/>
+<circle cx="44" cy="75" r="2.5" fill="white"/>
+<circle cx="167" cy="205" r="2" fill="white"/>
+<circle cx="214" cy="151" r="1.5" fill="white"/>
+</svg>`)
+let faceRevision, faceRequest=0
+function personalFace(bot) {
+ const rev=bot.avatar_rev??null
+ if(rev===faceRevision)return
+ faceRevision=rev
+ const request=++faceRequest
+ const set=src=>phone.style.setProperty('--personal-picture','url("'+src+'")')
+ if(rev===null){set(eclipsePicture);return}
+ phone.style.removeProperty('--personal-picture')
+ // The native picture wins. Never insert a stale reply or a remote URL.
+ void L.store.actions.avatarOf(bot.name).then(({rev:actual,data})=>{
+  if(request!==faceRequest||actual!==rev)return
+  if(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(data))set(data)
+ }).catch(()=>{if(request===faceRequest)faceRevision=undefined})
+}
 function avatarFor(id,online=true){
  const k=id==='dot'?'dot':L.kindOf(id)
  if(k==='dot')return '<span class="avatar dot">'+Art.icon('dot')+'</span>'
  if(k==='reviewer'){const n=(L.name(id).match(/(\d)/)||[,'2'])[1];return '<span class="avatar review r'+n+'">'+Art.icon('review')+'</span>'}
+ if(id==='default'&&k==='h'){
+  const bot=L.bots().find(b=>b.name===id&&!b.host)
+  if(bot){
+   personalFace(bot)
+   return '<span class="avatar"><span aria-hidden="true" style="width:100%;height:100%;border-radius:50%;background:var(--personal-picture,none) center/cover no-repeat"></span><i class="'+(online?'green':'gray')+'"></i></span>'
+  }
+ }
  const n=k==='h'?1:Math.max(1,Math.min(4,+(L.name(id).match(/(\d)/)||[,2])[1]))
  return '<span class="avatar jelly j'+n+'"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#bot'+n+'"/></svg><i class="'+(online?'green':'gray')+'"></i></span>'
 }
