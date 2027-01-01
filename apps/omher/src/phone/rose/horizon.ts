@@ -47,9 +47,11 @@ float flecks(vec2 p,float scale,float seed){
 }
 uniform sampler2D plate;
 uniform bool usePlate;
+uniform bool fullSky;
 
 // Coordinates of the original 591 x 1280 frame. Only the sky band is visible.
 vec3 skyAt(vec2 uv){
+  if(fullSky) return texture(plate,(vec2(442.,820.)+uv*vec2(116.,-116.))/vec2(899.,1750.)).rgb;
   vec2 pixel=vec2(295.5,582.5)+uv*vec2(74.,-74.);
   if(pixel.x<0. || pixel.x>590. || pixel.y<416. || pixel.y>748.) return vec3(0.);
   // Outside the lens, continue the starfield before the right-hand overlay.
@@ -58,6 +60,7 @@ vec3 skyAt(vec2 uv){
 }
 vec3 photograph(vec2 p,float t){
   float r=length(p);
+  if(r>2.68) return skyAt(p);
   vec2 unit=p/max(.001,r);
   float angle=atan(p.y,p.x+.00001);
   // Gas circulates at different speeds. The silhouette and diagonal remain anchored.
@@ -93,6 +96,13 @@ vec3 photograph(vec2 p,float t){
 }
 void main(){
   vec2 p=(gl_FragCoord.xy-.5*size)*7.8/size.x;
+  if(fullSky){
+    float aspect=(size.x/size.y)/(899./1750.);
+    vec2 uv=.5+(gl_FragCoord.xy/size-.5)*vec2(min(1.,aspect),-min(1.,1./aspect));
+    vec2 scene=(uv*vec2(899.,1750.)-vec2(442.,820.))/vec2(116.,-116.);
+    frag=vec4(photograph(scene,clockTime),1.);
+    return;
+  }
   if(usePlate){frag=vec4(photograph(p*(591.0/(7.8*74.0)),clockTime),1.);return;}
   float r=length(p);
   float t=clockTime;
@@ -185,11 +195,14 @@ export function attachHorizon(host: HTMLElement, source?: string) {
   if (source) {
     const plate=new Image();
     plate.onload=()=>{
-      if(plate.naturalWidth!==591 || plate.naturalHeight!==1280 || !canvas.isConnected)return;
+      const panoramic=plate.naturalWidth===899 && plate.naturalHeight===1750;
+      if(!canvas.isConnected || (!panoramic && (plate.naturalWidth!==591 || plate.naturalHeight!==1280)))return;
       gl.useProgram(program);
       gl.bindTexture(gl.TEXTURE_2D,texture);
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,plate);
       gl.uniform1i(gl.getUniformLocation(program,"usePlate"),1);
+      gl.uniform1i(gl.getUniformLocation(program,"fullSky"),panoramic ? 1 : 0);
+      host.classList.toggle("full-sky",panoramic);
       host.classList.add("reference-sky");
       elapsed=last=0;
       update();
@@ -207,7 +220,7 @@ export function attachHorizon(host: HTMLElement, source?: string) {
       return;
     }
     const width=Math.min(640,Math.round(canvas.clientWidth*Math.min(devicePixelRatio,2)));
-    const height=Math.round(width*.68);
+    const height=host.classList.contains("full-sky") ? Math.round(width*canvas.clientHeight/canvas.clientWidth) : Math.round(width*.68);
     if(canvas.width!==width || canvas.height!==height){
       canvas.width=width;
       canvas.height=height;
@@ -228,6 +241,6 @@ export function attachHorizon(host: HTMLElement, source?: string) {
   new ResizeObserver(update).observe(host);
   document.addEventListener("visibilitychange",update);
   reduce.addEventListener("change",update);
-  canvas.addEventListener("webglcontextlost",()=>{clearTimeout(timer);cancelAnimationFrame(frame);canvas.remove();host.classList.remove("reference-sky")});
+  canvas.addEventListener("webglcontextlost",()=>{clearTimeout(timer);cancelAnimationFrame(frame);canvas.remove();host.classList.remove("reference-sky","full-sky")});
   update();
 }
