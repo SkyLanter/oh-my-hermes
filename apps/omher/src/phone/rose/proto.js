@@ -773,13 +773,13 @@ async function modelSheet(){
   const providerList=providers.map(([,label],index)=>option(index,label,currentProvider===index)).join('')
   const modelsFor=slug=>choices.map((item,index)=>item.provider===slug?option(index,item.model,selected===index):'').join('')
   const levelList=levels.map((level,index)=>option(index,level,reasoning===level)).join('')
-  const block=(label,id,options,enabled)=>'<label class="choice" style="display:grid;grid-template-columns:1fr;gap:8px">'+label+'<select style="width:100%;min-width:0" class="select" id="'+id+'"'+(enabled?'':' disabled')+'>'+options+'</select></label>'
-  const current=[model,provider,reasoning,wire&&wire!==reasoning?'sent as '+wire:''].filter(Boolean).map(E).join(' · ')
-  target.innerHTML='<p class="muted">'+(session?'This thread':'Default chat')+'</p><p style="overflow-wrap:anywhere">'+(current||'No route reported')+'</p>'+
+  const block=(label,id,options,enabled)=>'<label class="routeField"><span>'+label+'</span><select class="select" id="'+id+'"'+(enabled?'':' disabled')+'>'+options+'</select>'+ic('down')+'</label>'
+  const detail=wire&&wire!==reasoning?' · Sent as '+E(wire):''
+  target.innerHTML='<p class="routeScope">'+(session?'Retarded Hermes':'Default chat')+detail+'</p><div class="routeFields">'+
     block('Provider','routeProvider',(currentProvider<0?option(-1,provider||'Current provider',true):'')+providerList,providers.length>0)+
     block('Model','routeModel',(selected<0?option(-1,model||'No model reported',true):'')+modelsFor(provider),currentProvider>=0)+
     block('Reasoning','routeEffort',(!levels.includes(reasoning)?option(-1,reasoning||'No level reported',true):'')+levelList,levels.length>0)+
-    '<p class="muted" role="status" id="routeStatus"></p><div class="actionsRow">'+btn('reloadModel','Refresh','actionBtn')+'<button class="primary" id="routeApply" disabled>Apply</button></div>'
+    '</div><p class="muted" role="status" id="routeStatus"></p><div class="routeActions">'+btn('reloadModel',ic('refresh')+'Refresh','actionBtn')+'<button class="primary" id="routeApply" disabled>Apply</button></div>'
   const models=$('#routeModel'),effort=$('#routeEffort'),apply=$('#routeApply'),status=$('#routeStatus')
   const modelChanged=()=>Number(models.value)!==selected&&!!choices[Number(models.value)]
   const levelChanged=()=>levels[Number(effort.value)]&&levels[Number(effort.value)]!==reasoning
