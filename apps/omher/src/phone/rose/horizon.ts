@@ -1,18 +1,31 @@
 // Keep the full-resolution CSS scene visible through decoding, playback
 // restrictions and video failures. Nothing here blocks opening the chat.
 type DataPolicy = EventTarget & { saveData?: boolean };
+const gestures = ["pointerup", "touchend", "click", "keydown"];
 
 export function attachHorizon(host: HTMLElement, source: string, loop: string) {
   const poster = new Image();
   poster.decoding = "async";
   poster.fetchPriority = "high";
-  const fallback = () => host.classList.add("sky-fallback");
+  // A tap on the composer can arrive before the poster has decoded. Start
+  // synchronously on that gesture so iOS can grant inline playback. The
+  // normal eligibility checks still run before any video request.
+  const early = new AbortController();
+  function start() {
+    if (early.signal.aborted || !host.isConnected) return;
+    early.abort();
+    startLoop(host, source, loop);
+  }
+  for (const event of gestures)
+    document.addEventListener(event, start, { capture: true, passive: true, signal: early.signal });
+  const fallback = () => {
+    early.abort();
+    host.classList.add("sky-fallback");
+  };
   poster.onerror = fallback;
   poster.onload = () => {
     if (poster.naturalWidth !== 1284 || poster.naturalHeight !== 2778) return fallback();
-    requestAnimationFrame(() => {
-      if (host.isConnected) startLoop(host, source, loop);
-    });
+    requestAnimationFrame(start);
   };
   poster.src = source;
 }
@@ -47,7 +60,7 @@ function startLoop(host: HTMLElement, poster: string, src: string) {
     return !away && !document.hidden && !failed && host.isConnected &&
       host.classList.contains("direct") && !document.documentElement.classList.contains("light") &&
       !document.body.classList.contains("paused") && !motion.matches && !data.matches &&
-      !connection?.saveData && !dialog?.open && document.activeElement?.id !== "input";
+      !connection?.saveData && !dialog?.open;
   }
 
   function reconcile() {
@@ -122,9 +135,7 @@ function startLoop(host: HTMLElement, poster: string, src: string) {
   for (const el of [host, document.documentElement, document.body])
     watch.observe(el, { attributes: true, attributeFilter: ["class"] });
   if (dialog) watch.observe(dialog, { attributes: true, attributeFilter: ["open"] });
-  host.addEventListener("focusin", reconcile);
-  host.addEventListener("focusout", () => queueMicrotask(reconcile));
-  for (const event of ["pointerup", "touchend", "click", "keydown"])
+  for (const event of gestures)
     document.addEventListener(event, retry, { capture: true, passive: true });
   window.addEventListener("online", recover);
   window.addEventListener("pageshow", () => { away = false; recover(); });
