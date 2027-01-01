@@ -143,6 +143,9 @@ fn handle(mut c: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
     // forward to the live phone server
     let host = h.get("host").cloned().unwrap_or_default();
     let origin = h.get("origin").cloned();
+    // Ordinary responses are read to EOF. Ask for it on this one-use socket
+    // instead of waiting for the upstream's HTTP/1.1 keep-alive timeout.
+    let close_upstream = !h.contains_key("upgrade");
     let text = String::from_utf8_lossy(&head).to_string();
     let mut out = String::new();
     for (i, line) in text.trim_end_matches("\r\n\r\n").split("\r\n").enumerate() {
@@ -155,9 +158,15 @@ fn handle(mut c: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
             if k == "accept-encoding" && !upgrade {
                 continue;
             }
+            if k == "connection" && close_upstream {
+                continue;
+            }
         }
         out.push_str(line);
         out.push_str("\r\n");
+    }
+    if close_upstream {
+        out.push_str("Connection: close\r\n");
     }
     out.push_str("\r\n");
     let mut up = TcpStream::connect(&cfg.upstream)?;
@@ -213,6 +222,89 @@ fn handle(mut c: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
     }
     c.write_all(&resp)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod forwarding_tests {
+    use super::*;
+    use std::net::Shutdown;
+
+    // The fake upstream keeps the socket open unless explicitly asked to close.
+    // A read timeout catches the old wait for EOF without a fixed sleep.
+    fn exchange(fields: &str, response: &[u8]) -> String {
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cfg = Arc::new(Cfg {
+            listen: proxy.local_addr().unwrap().to_string(),
+            upstream: upstream.local_addr().unwrap().to_string(),
+            dist: PathBuf::from("unused-dist"),
+            live_origin: "http://upstream".into(),
+            reader_token: String::new(),
+            hermes_home: PathBuf::new(),
+            backup_dir: PathBuf::new(),
+            hermes_exe: String::new(),
+        });
+        let mut client = TcpStream::connect(&cfg.listen).unwrap();
+        let (socket, _) = proxy.accept().unwrap();
+        let worker = thread::spawn(move || handle(socket, cfg));
+        write!(client, "GET / HTTP/1.1\r\nHost: phone\r\n{fields}\r\n").unwrap();
+        let (mut server, _) = upstream.accept().unwrap();
+        let timeout = Some(Duration::from_secs(2));
+        server.set_read_timeout(timeout).unwrap();
+        client.set_read_timeout(timeout).unwrap();
+        let request = String::from_utf8(read_head(&mut server).unwrap().0).unwrap();
+        server.write_all(response).unwrap();
+        if request
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("Connection: close"))
+        {
+            server.shutdown(Shutdown::Write).unwrap();
+        }
+        let mut received = vec![0; response.len()];
+        let result = client.read_exact(&mut received);
+        drop(server);
+        drop(client);
+        let forwarded = worker.join().unwrap();
+        result.expect("the response must arrive before the upstream keep-alive expires");
+        forwarded.unwrap();
+        assert_eq!(received, response);
+        request
+    }
+
+    const HTML: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nok";
+
+    #[test]
+    fn http11_without_connection_gets_close() {
+        assert_eq!(
+            exchange("", HTML),
+            "GET / HTTP/1.1\r\nHost: phone\r\nConnection: close\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn replaces_all_connection_fields_and_returns_html_promptly() {
+        let fields = "Connection: keep-alive\r\nX-Trace: 42\r\n\
+                      cOnNeCtIoN: keep-alive, TE\r\nAccept-Encoding: gzip\r\n";
+        assert_eq!(
+            exchange(fields, HTML),
+            "GET / HTTP/1.1\r\nHost: phone\r\nX-Trace: 42\r\nConnection: close\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn websocket_upgrade_keeps_the_tunnel_open() {
+        let fields = "Connection: keep-alive, Upgrade\r\nUpgrade: WebSocket\r\n\
+                      Origin: http://phone\r\n";
+        let switching = b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n\
+                          Upgrade: websocket\r\n\r\n";
+        assert_eq!(
+            exchange(fields, switching),
+            format!(
+                "GET / HTTP/1.1\r\nHost: phone\r\n{}\r\n",
+                fields.replace("http://phone", "http://upstream")
+            )
+        );
+    }
 }
 
 fn dechunk(b: &[u8]) -> Vec<u8> {
