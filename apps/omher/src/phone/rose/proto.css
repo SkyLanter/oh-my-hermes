@@ -224,3 +224,22 @@ body{background:transparent}
     text-overflow: ellipsis;
   }
 }
+
+/* Keep text focus on the rounded frame. Toolbar buttons retain their own ring. */
+.compose:has(textarea:focus), .search:has(input:focus) {
+  border-color: var(--rose);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--rose) 24%, transparent),
+              0 0 18px color-mix(in srgb, var(--rose) 10%, transparent);
+}
+label.item:has(:is(#pfName, #pfTitle, #pfDesc):focus) {
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 2px var(--rose);
+}
+label.item :is(#pfName, #pfTitle, #pfDesc):focus { outline: none; }
+@media (forced-colors: active) {
+  .compose:has(textarea:focus), .search:has(input:focus),
+  label.item:has(:is(#pfName, #pfTitle, #pfDesc):focus) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
