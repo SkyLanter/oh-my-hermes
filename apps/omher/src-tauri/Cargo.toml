@@ -4,6 +4,10 @@ version = "1.4.0"
 edition = "2021"
 license = "MIT"
 
+[features]
+# Only for packages serviced by the reviewed rebuild and rollback path.
+managed-updates = []
+
 [lib]
 name = "omher_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]

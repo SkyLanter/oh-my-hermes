@@ -226,6 +226,22 @@ pub fn mode(os: Os, bundle: Option<BundleType>, located: bool, writable: bool, r
     }
 }
 
+// Keep signed release discovery. A managed package must use its own rebuild.
+// Ordinary bundles keep their existing, explicitly confirmed update choices.
+fn managed_mode(windows: bool, managed: bool, detected: Mode) -> Mode {
+    if windows && managed { Mode::Manual } else { detected }
+}
+
+#[test]
+fn managed_windows_keeps_stock_installation_out_of_the_exit_path() {
+    for mode in [Mode::Full, Mode::Restart, Mode::Move, Mode::Manual] {
+        assert_eq!(managed_mode(true, true, mode), Mode::Manual);
+        assert_eq!(managed_mode(false, true, mode), mode);
+        assert_eq!(managed_mode(false, false, mode), mode);
+        assert_eq!(managed_mode(true, false, mode), mode);
+    }
+}
+
 /// This copy's mode, read once at start.
 pub fn this_mode() -> Mode {
     let os = if cfg!(target_os = "macos") {
@@ -245,7 +261,8 @@ pub fn this_mode() -> Mode {
     };
     let writable = target.as_deref().is_some_and(writable_here);
     let read_only = os == Os::Mac && target.as_deref().is_some_and(|p| translocated(p) || read_only_volume(p));
-    mode(os, tauri::utils::platform::bundle_type(), target.is_some(), writable, read_only)
+    let detected = mode(os, tauri::utils::platform::bundle_type(), target.is_some(), writable, read_only);
+    managed_mode(cfg!(windows), cfg!(feature = "managed-updates"), detected)
 }
 
 /// Whether `app` is a copy macOS runs from a randomised read-only mount (App Translocation, for an app opened from
@@ -454,6 +471,10 @@ impl Updates {
     /// updater's own; the test rig, `updates_rig.rs`, records the call instead) and the home folder the failure record
     /// goes to.
     fn quit_with(&self, by_os: bool, home: Option<&Path>, install: impl FnOnce(&Held) -> Result<(), tauri_plugin_updater::Error>) {
+        // Recheck the policy at the last possible point, even for a held item.
+        if self.mode != Mode::Full {
+            return;
+        }
         if let Some(h) = quit_install(&self.stash, by_os) {
             if let Err(e) = install(&h) {
                 eprintln!("omher: the update did not install at quit: {e}");
