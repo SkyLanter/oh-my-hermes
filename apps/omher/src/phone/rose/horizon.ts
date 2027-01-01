@@ -1,5 +1,4 @@
-// An analytic, inclined accretion disk with two lensed images above and below
-// the shadow. Draw only the center of the screen. No device data or textures.
+// A full-screen sky with an inclined, moving accretion disk.
 const vertex = '#version 300 es\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);}';
 const fragment = `#version 300 es
 precision highp float;
@@ -108,11 +107,40 @@ vec3 night(vec2 p,float t) {
   vec3 coreLight=clamp(color+moving+shine+dust,0.,1.);
   return mix(coreLight,sky,smoothstep(1.92,2.65,r));
 }
+// Project a wide disk across the original shadow. Only the near half passes
+// in front of the black hole. The back half disappears behind its silhouette.
+vec3 disk(vec2 p,vec3 sky,float t) {
+  vec2 q=spin(-.43)*p;
+  if(abs(q.x)>3.42 || abs(q.y)>.86) return sky;
+  float phase=6.28318530718*fract(t/8.);
+  float y=q.y-.078+.025*sin(1.8*q.x);
+  vec2 orbit=vec2(q.x,y/.205);
+  float r=length(orbit);
+  float nearSide=1.-smoothstep(-.05,.05,y);
+  float visible=mix(.22*smoothstep(.98,1.52,length(p)),1.,nearSide);
+  float a=atan(orbit.y,orbit.x+.00001);
+  vec2 flow=spin(-phase+2.35*log(max(1.,r)))*orbit;
+  float gas=mist(flow*2.45);
+  float band=r+.22*(gas-.5)+.053*sin(4.*a-2.*phase+r*3.);
+  float knots=mist(vec2(band*12.,sin(a-phase)*8.2+gas*3.));
+  float stria=mist(vec2(band*47.,cos(a-phase)*3.+knots));
+  float density=smoothstep(.92,1.27,band)*(1.-smoothstep(1.45,3.39,band));
+  float inner=filament(band-1.19,.084);
+  float outer=filament(band-2.16,.054)+.53*filament(band-2.62,.043);
+  float lanes=.01+.81*knots+.43*stria+.13*sin(41.*band+knots*8.);
+  float heat=(.57+.23*cos(a)+.35*gas)*visible;
+  float glow=filament(y+.29,.19)*(1.-smoothstep(.63,2.9,abs(q.x)));
+  float light=heat*(density*lanes+.52*inner+.27*outer+.63*glow);
+  light*=1.-smoothstep(1.86,3.39,abs(q.x));
+  vec3 silver=vec3(.98,.965,1.);
+  return sky+(1.-sky)*silver*(1.-exp(-1.67*max(light,0.)));
+}
 void main(){
   float aspect=(size.x/size.y)/(899./1750.);
   vec2 uv=.5+(gl_FragCoord.xy/size-.5)*vec2(min(1.,aspect),-min(1.,1./aspect));
   vec2 scene=(uv*vec2(899.,1750.)-vec2(442.,820.))/vec2(116.,-116.);
-  frag=vec4(clockTime<0. ? skyAt(scene) : night(scene,clockTime),1.);
+  vec3 sky=clockTime<0. ? skyAt(scene) : night(scene,clockTime);
+  frag=vec4(disk(scene,sky,max(clockTime,0.)),1.);
 }`;
 
 export function attachHorizon(host: HTMLElement, source?: string) {
